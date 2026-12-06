@@ -16,6 +16,7 @@ public struct ToolNames {
     // MARK: File Tool
     public static let readFile = "read_file"
     public static let applyPatch = "apply_patch"
+    public static let moveFile = "move_file"
     public static let listDirectory = "list_directory"
 
     // MARK: Command Tool
@@ -143,9 +144,23 @@ public enum PatchFileAction: Hashable {
 public struct PatchFileChange: Identifiable, Hashable {
     public let path: String
     public let action: PatchFileAction
+    public let sourcePath: String?
 
-    public var id: String { path }
+    public init(path: String, action: PatchFileAction, sourcePath: String? = nil) {
+        self.path = path
+        self.action = action
+        self.sourcePath = sourcePath
+    }
+
+    public var id: String {
+        if let sourcePath { return "\(sourcePath)->\(path)" }
+        return path
+    }
     public var fileName: String { (path as NSString).lastPathComponent }
+    public var sourceFileName: String? { sourcePath.map { ($0 as NSString).lastPathComponent } }
+    public var affectedPaths: [String] {
+        sourcePath.map { [$0, path] } ?? [path]
+    }
 }
 
 extension StableDiffusionProgress {
@@ -285,6 +300,7 @@ extension ToolCall {
     public var requiresUserApproval: Bool {
         switch function.name {
         case ToolNames.applyPatch,
+             ToolNames.moveFile,
              ToolNames.appClick,
              ToolNames.appDrag,
              ToolNames.appType,
@@ -338,8 +354,11 @@ extension ToolCall {
         case ToolNames.applyPatch:
             let patch = function.arguments["patch"]?.stringValue ?? ""
             return patch
+                .replacingOccurrences(of: "\r\n", with: "\n")
                 .components(separatedBy: "\n")
                 .contains(where: { $0.hasPrefix("*** Delete File: ") })
+        case ToolNames.moveFile:
+            return function.arguments["overwrite"]?.boolValue == true
         default:
             return false
         }
@@ -363,7 +382,13 @@ extension ToolCall {
     private var approvalDetail: String? {
         switch function.name {
         case ToolNames.applyPatch:
-            return patchFileChanges.map(\.path).formatted()
+            return patchFileChanges.map { change in
+                change.sourcePath.map { "\($0) → \(change.path)" } ?? change.path
+            }.formatted()
+        case ToolNames.moveFile:
+            let source = function.arguments["source"]?.stringValue ?? ""
+            let destination = function.arguments["destination"]?.stringValue ?? ""
+            return "\(source) → \(destination)"
         case ToolNames.executeCommand:
             return function.arguments["command"]?.stringValue
         case ToolNames.textToImage, ToolNames.textToVideo, ToolNames.textToAudio:
@@ -431,26 +456,49 @@ extension ToolCall {
             return []
         }
 
-        let directives: [(prefix: String, action: PatchFileAction)] = [
-            ("*** Add File: ", .edit),
-            ("*** Update File: ", .edit),
-            ("*** Delete File: ", .delete)
-        ]
+        let lines = patch
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
         var changes: [PatchFileChange] = []
 
-        for line in patch.components(separatedBy: "\n") {
-            guard let directive = directives.first(where: { line.hasPrefix($0.prefix) }) else {
-                continue
-            }
-            let path = String(line.dropFirst(directive.prefix.count))
-            guard !path.isEmpty else { continue }
-
-            let change = PatchFileChange(path: path, action: directive.action)
-            if let index = changes.firstIndex(where: { $0.path == path }) {
+        func upsert(_ change: PatchFileChange) {
+            if let index = changes.firstIndex(where: { $0.id == change.id }) {
                 changes[index] = change
             } else {
                 changes.append(change)
             }
+        }
+
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if line.hasPrefix("*** Add File: ") {
+                let path = String(line.dropFirst("*** Add File: ".count))
+                if !path.isEmpty {
+                    upsert(PatchFileChange(path: path, action: .edit))
+                }
+            } else if line.hasPrefix("*** Delete File: ") {
+                let path = String(line.dropFirst("*** Delete File: ".count))
+                if !path.isEmpty {
+                    upsert(PatchFileChange(path: path, action: .delete))
+                }
+            } else if line.hasPrefix("*** Update File: ") {
+                let path = String(line.dropFirst("*** Update File: ".count))
+                var destination: String?
+                if index + 1 < lines.count, lines[index + 1].hasPrefix("*** Move to: ") {
+                    let moved = String(lines[index + 1].dropFirst("*** Move to: ".count))
+                    if !moved.isEmpty { destination = moved }
+                    index += 1
+                }
+                if !path.isEmpty {
+                    if let destination, destination != path {
+                        upsert(PatchFileChange(path: destination, action: .edit, sourcePath: path))
+                    } else {
+                        upsert(PatchFileChange(path: path, action: .edit))
+                    }
+                }
+            }
+            index += 1
         }
 
         return changes
@@ -499,6 +547,16 @@ extension ToolCall {
         case ToolNames.applyPatch:
             let change = patchFileChanges.first
             let fileName = change?.fileName ?? String(localized: "Unknown")
+            if change?.sourcePath != nil {
+                switch status {
+                case .running:
+                    return String(localized: "Moving \(fileName)")
+                case .completed:
+                    return String(localized: "Moved \(fileName)")
+                case .failed:
+                    return String(localized: "Failed to move \(fileName)")
+                }
+            }
             switch (change?.action ?? .edit, status) {
             case (.edit, .running):
                 return String(localized: "Editing \(fileName)")
@@ -512,6 +570,18 @@ extension ToolCall {
                 return String(localized: "Deleted \(fileName)")
             case (.delete, .failed):
                 return String(localized: "Failed to delete \(fileName)")
+            }
+        case ToolNames.moveFile:
+            let rawName = (arguments["source"]?.stringValue ?? arguments["destination"]?.stringValue)
+                .map { ($0 as NSString).lastPathComponent }
+            let fileName = rawName.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Unknown")
+            switch status {
+            case .running:
+                return String(localized: "Moving \(fileName)")
+            case .completed:
+                return String(localized: "Moved \(fileName)")
+            case .failed:
+                return String(localized: "Failed to move \(fileName)")
             }
         case ToolNames.listDirectory:
             switch status {
@@ -720,6 +790,7 @@ extension ToolCall {
         case ToolNames.requestUserInput: "questionmark.bubble"
         case ToolNames.readFile: "doc.text.magnifyingglass"
         case ToolNames.applyPatch: "square.and.pencil"
+        case ToolNames.moveFile: "arrow.right.square"
         case ToolNames.listDirectory: "folder"
         case ToolNames.executeCommand : "apple.terminal"
         case ToolNames.searchMap: "map"
@@ -775,6 +846,8 @@ extension ToolCall {
             return patchFileChanges.map { change in
                 (change.action == .delete ? .deleteFile : .editFile, change.path)
             }
+        case ToolNames.moveFile:
+            return [(.editFile, function.arguments["destination"]?.stringValue ?? id)]
         case ToolNames.readFile:
             return [(.readFile, function.arguments["path"]?.stringValue ?? id)]
         case ToolNames.listDirectory:

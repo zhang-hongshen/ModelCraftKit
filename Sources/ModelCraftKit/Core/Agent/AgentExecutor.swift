@@ -237,58 +237,261 @@ public final class AgentExecutor {
             return try await executeUserInput(toolCall, thread: thread)
         }
 
-        let requiresApproval = toolCall.requiresUserApproval
+        let isFileOrCommandTool = [
+            ToolNames.applyPatch, ToolNames.moveFile, ToolNames.executeCommand
+        ].contains(toolCall.function.name)
+        let otherProjects: [ProjectScope]
+        let commandTargetProject: ProjectScope?
+        let commandWorkingDirectory: URL?
+        let targetOtherProjects: [ProjectScope]
+        if isFileOrCommandTool {
+            do {
+                otherProjects = try ProjectToolContext.otherProjectScopes()
+                if toolCall.function.name == ToolNames.executeCommand,
+                   let projectID = toolCall.function.arguments["project_id"]?.stringValue {
+                    let scope = try ProjectToolContext.projectScope(id: projectID)
+                    commandTargetProject = scope.id == ProjectToolContext.projectID ? nil : scope
+                    commandWorkingDirectory = scope.rawWorkingDirectory
+                } else {
+                    commandTargetProject = nil
+                    commandWorkingDirectory = nil
+                }
+                targetOtherProjects = Self.targetOtherProjects(for: toolCall, otherProjects: otherProjects)
+            } catch {
+                return (.error(error), .tool(error.localizedDescription))
+            }
+        } else {
+            otherProjects = []
+            commandTargetProject = nil
+            commandWorkingDirectory = nil
+            targetOtherProjects = []
+        }
+
+        let persistedAuthorizedProjects = otherProjects.filter {
+            thread.toolAuthorization?.isProjectAuthorized($0) == true
+        }
+        let persistedAuthorizedIDs = Set(persistedAuthorizedProjects.map(\.id))
+        let unauthorizedProjects = targetOtherProjects.filter { !persistedAuthorizedIDs.contains($0.id) }
+        let hasUnauthorizedOtherProject = !unauthorizedProjects.isEmpty
+
+        if !isUnattended, permissionMode == .readOnly, hasUnauthorizedOtherProject {
+            let message = "Read Only mode does not allow running commands in another project without cross-project authorization. Use search_projects, list_directory, or read_file, or ask the user to change the permission mode."
+            return (.error(message), .tool(message))
+        }
+
+        let requiresApproval = hasUnauthorizedOtherProject
+            || toolCall.requiresUserApproval
             || (!isUnattended && permissionMode == .ask
                 && toolCall.function.name == ToolNames.executeCommand)
         let isAuthorized: Bool
-        if isUnattended {
-            isAuthorized = thread.toolAuthorization?.allowsScheduledRun(toolCall, signature: signature) == true
+        if hasUnauthorizedOtherProject {
+            isAuthorized = false
+        } else if isUnattended {
+            isAuthorized = thread.toolAuthorization?.allowsScheduledRun(
+                toolCall,
+                signature: signature,
+                activeProjectScopes: persistedAuthorizedProjects,
+                commandWorkingDirectory: commandWorkingDirectory) == true
         } else {
             switch permissionMode {
             case .readOnly, .ask:
                 isAuthorized = false
             case .auto:
-                isAuthorized = thread.toolAuthorization?.allowsAutomatically(toolCall, signature: signature) == true
+                isAuthorized = thread.toolAuthorization?.allowsAutomatically(
+                    toolCall,
+                    signature: signature,
+                    activeProjectScopes: persistedAuthorizedProjects,
+                    commandWorkingDirectory: commandWorkingDirectory) == true
             case .fullAccess:
                 isAuthorized = true
             }
         }
+
+        var oneTimeAuthorizedIDs: Set<UUID> = []
         if requiresApproval, !isAuthorized {
             if isUnattended {
                 let message = "This is a scheduled run and nobody is present to approve this action, so it was not performed. Describe what should be done in the reply instead."
                 return (.error(message), .tool(message))
             }
-            // A patch that cannot apply is returned to the model instead of being
-            // approved by the user only to fail.
-            if toolCall.function.name == ToolNames.applyPatch {
+            // Validate file patches, moves, and commands before prompting so invalid calls
+            // return directly to the model instead of asking the user only to fail.
+            if isFileOrCommandTool {
                 do {
-                    try FileTool.validatePatch(
-                        toolCall.function.arguments["patch"]?.stringValue ?? "",
-                        protectedPaths: try ProjectToolContext.otherProjectPaths())
+                    try validateBeforeApproval(toolCall, otherProjects: otherProjects)
                 } catch {
                     return (.error(error), .tool(error.localizedDescription))
                 }
             }
-            var request = toolCall.approvalRequest
-            request.allowsAlways = permissionMode == .auto && !toolCall.requiresFreshApproval
+            let promptProjects = hasUnauthorizedOtherProject
+                ? unauthorizedProjects
+                : (commandTargetProject.map { [$0] } ?? [])
+            var request = promptProjects.isEmpty
+                ? toolCall.approvalRequest
+                : Self.crossProjectApprovalRequest(base: toolCall.approvalRequest, projects: promptProjects)
+            if hasUnauthorizedOtherProject {
+                switch permissionMode {
+                case .fullAccess:
+                    request.allowsAlways = true
+                case .auto:
+                    request.allowsAlways = !toolCall.requiresFreshApproval
+                case .ask, .readOnly:
+                    request.allowsAlways = false
+                }
+            } else {
+                request.allowsAlways = permissionMode == .auto && !toolCall.requiresFreshApproval
+            }
             let decision = try await interactionCoordinator.requestApproval(request)
             switch decision {
             case .deny:
                 let message = "The user did not allow this action."
                 return (.error(message), .tool(message))
             case .allowOnce:
-                break
+                oneTimeAuthorizedIDs = Set(unauthorizedProjects.map(\.id))
             case .alwaysAllow:
-                thread.toolAuthorization?.authorize(toolCall, signature: signature)
+                if hasUnauthorizedOtherProject {
+                    thread.toolAuthorization?.authorizeProjects(unauthorizedProjects)
+                    let coveredRoots = [
+                        ProjectToolContext.workingDirectory,
+                        ProjectToolContext.threadDirectory
+                    ].compactMap { $0 }.map(ProjectToolContext.canonicalURL(for:))
+                        + otherProjects.map(\.workingDirectory)
+                    let nonProjectPaths = Self.fileMutationPaths(for: toolCall).filter { path in
+                        let candidate = ProjectToolContext.canonicalURL(for: FileTool.fileURL(for: path))
+                        return !coveredRoots.contains(where: {
+                            ProjectToolContext.containsPath(candidate, inside: $0)
+                        })
+                    }
+                    if !nonProjectPaths.isEmpty {
+                        thread.toolAuthorization?.authorizeFiles(nonProjectPaths)
+                    }
+                } else {
+                    thread.toolAuthorization?.authorize(toolCall, signature: signature)
+                }
             }
         }
 
-        return try await ToolExecutor.dispatch(
-            toolCall,
-            projectID: thread.project?.persistentModelID,
-            threadID: thread.id,
-            toolMessageID: toolMessage.persistentModelID,
-            modelID: model.id)
+        let effectiveAuthorizedIDs = persistedAuthorizedIDs
+            .union(thread.toolAuthorization?.authorizedProjectIDs(matching: otherProjects) ?? [])
+            .union(oneTimeAuthorizedIDs)
+
+        return try await ProjectToolContext.$authorizedProjectIDs.withValue(effectiveAuthorizedIDs) {
+            try await ToolExecutor.dispatch(
+                toolCall,
+                projectID: thread.project?.persistentModelID,
+                threadID: thread.id,
+                toolMessageID: toolMessage.persistentModelID,
+                modelID: model.id)
+        }
+    }
+
+    @MainActor
+    private func validateBeforeApproval(
+        _ toolCall: ToolCall,
+        otherProjects: [ProjectScope]
+    ) throws {
+        switch toolCall.function.name {
+        case ToolNames.applyPatch:
+            let readOnlyReferences = try ProjectToolContext.allReadOnlyReferencePaths()
+            try FileTool.validatePatch(
+                toolCall.function.arguments["patch"]?.stringValue ?? "",
+                otherProjects: otherProjects,
+                readOnlyReferences: readOnlyReferences,
+                allowUnapprovedOtherProjects: true)
+        case ToolNames.moveFile:
+            let readOnlyReferences = try ProjectToolContext.allReadOnlyReferencePaths()
+            try FileTool.validateMove(
+                from: toolCall.function.arguments["source"]?.stringValue ?? "",
+                to: toolCall.function.arguments["destination"]?.stringValue ?? "",
+                overwrite: toolCall.function.arguments["overwrite"]?.boolValue ?? false,
+                otherProjects: otherProjects,
+                readOnlyReferences: readOnlyReferences,
+                allowUnapprovedOtherProjects: true)
+        case ToolNames.executeCommand:
+            _ = try CommandTool.validateCommand(
+                toolCall.function.arguments["command"]?.stringValue ?? "",
+                projectID: toolCall.function.arguments["project_id"]?.stringValue,
+                allowUnapprovedOtherProjects: true)
+        default:
+            break
+        }
+    }
+
+    private static func fileMutationPaths(for toolCall: ToolCall) -> [String] {
+        switch toolCall.function.name {
+        case ToolNames.applyPatch:
+            return toolCall.patchFileChanges.flatMap(\.affectedPaths)
+        case ToolNames.moveFile:
+            return [
+                toolCall.function.arguments["source"]?.stringValue,
+                toolCall.function.arguments["destination"]?.stringValue
+            ].compactMap { $0 }.filter { !$0.isEmpty }
+        default:
+            return []
+        }
+    }
+
+    private static func targetOtherProjects(
+        for toolCall: ToolCall,
+        otherProjects: [ProjectScope]
+    ) -> [ProjectScope] {
+        guard !otherProjects.isEmpty else { return [] }
+        var matched: [ProjectScope] = []
+        func appendUnique(_ scope: ProjectScope) {
+            if !matched.contains(where: { $0.id == scope.id }) {
+                matched.append(scope)
+            }
+        }
+
+        switch toolCall.function.name {
+        case ToolNames.applyPatch, ToolNames.moveFile:
+            let candidates = fileMutationPaths(for: toolCall).map {
+                ProjectToolContext.canonicalURL(for: FileTool.fileURL(for: $0))
+            }
+            for scope in otherProjects {
+                if candidates.contains(where: { ProjectToolContext.containsPath($0, inside: scope.workingDirectory) }) {
+                    appendUnique(scope)
+                }
+            }
+        case ToolNames.executeCommand:
+            if let projectID = toolCall.function.arguments["project_id"]?.stringValue,
+               let uuid = UUID(uuidString: projectID),
+               let scope = otherProjects.first(where: { $0.id == uuid }) {
+                appendUnique(scope)
+            }
+            if let command = toolCall.function.arguments["command"]?.stringValue {
+                for scope in otherProjects where ProjectToolContext.commandReferencesDirectory(command, scope: scope) {
+                    appendUnique(scope)
+                }
+            }
+        default:
+            break
+        }
+        return matched
+    }
+
+    private static func crossProjectApprovalRequest(
+        base: ToolApprovalRequest,
+        projects: [ProjectScope]
+    ) -> ToolApprovalRequest {
+        let projectTitles = projects.map(\.title).formatted()
+        let title: String
+        if projects.count == 1, let project = projects.first {
+            title = String(localized: "\(base.title) (Project: \(project.title))")
+        } else {
+            title = String(localized: "\(base.title) (Projects: \(projectTitles))")
+        }
+        let header = projects.map { project in
+            String(localized: "Project: \(project.title) (\(project.rawWorkingDirectory.path))")
+        }.joined(separator: "\n")
+        let detail = [header, base.detail]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        return ToolApprovalRequest(
+            toolName: base.toolName,
+            title: title,
+            detail: detail,
+            allowsAlways: base.allowsAlways)
     }
 
     private static func recordedToolCall(_ rejection: RejectedToolCall) -> ToolCall {
@@ -346,47 +549,135 @@ public struct ToolAuthorizationContext: Codable {
 
         func contains(_ candidate: URL) -> Bool {
             guard includesDescendants else { return candidate == url }
-            return candidate.pathComponents.starts(with: url.pathComponents)
+            return ProjectToolContext.containsPath(candidate, inside: url)
         }
+    }
+
+    private struct AuthorizedProject: Codable, Hashable {
+        let id: UUID
+        let workingDirectory: URL
     }
 
     /// Files and folders the user granted.
     private var fileScopes: [FileScope] = []
+    private var authorizedProjects: [AuthorizedProject] = []
     private var applicationIDs: Set<String> = []
     private var allowsScreenInteraction = false
     private var approvedToolSignatures: Set<String> = []
     public let workingDirectory: URL?
     private let threadDirectory: URL
 
+    private enum CodingKeys: String, CodingKey {
+        case fileScopes
+        case authorizedProjects
+        case applicationIDs
+        case allowsScreenInteraction
+        case approvedToolSignatures
+        case workingDirectory
+        case threadDirectory
+    }
+
     public init(workingDirectory: URL?, threadDirectory: URL) {
         self.workingDirectory = workingDirectory
         self.threadDirectory = threadDirectory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fileScopes = try container.decodeIfPresent([FileScope].self, forKey: .fileScopes) ?? []
+        authorizedProjects = try container.decodeIfPresent([AuthorizedProject].self, forKey: .authorizedProjects) ?? []
+        applicationIDs = try container.decodeIfPresent(Set<String>.self, forKey: .applicationIDs) ?? []
+        allowsScreenInteraction = try container.decodeIfPresent(Bool.self, forKey: .allowsScreenInteraction) ?? false
+        approvedToolSignatures = try container.decodeIfPresent(Set<String>.self, forKey: .approvedToolSignatures) ?? []
+        workingDirectory = try container.decodeIfPresent(URL.self, forKey: .workingDirectory)
+        threadDirectory = try container.decode(URL.self, forKey: .threadDirectory)
     }
 
     /// The working folder and the thread's folder, where automatic edits are allowed.
     private var workingScopes: [FileScope] {
         [workingDirectory, threadDirectory].compactMap { $0 }.map {
             FileScope(
-                url: $0.standardizedFileURL.resolvingSymlinksInPath(),
+                url: ProjectToolContext.canonicalURL(for: $0),
                 includesDescendants: true)
         }
     }
 
+    private func projectFileScopes(from activeProjectScopes: [ProjectScope]?) -> [FileScope] {
+        if let activeProjectScopes {
+            return activeProjectScopes.map {
+                FileScope(url: $0.workingDirectory, includesDescendants: true)
+            }
+        }
+        return authorizedProjects.map {
+            FileScope(url: ProjectToolContext.canonicalURL(for: $0.workingDirectory), includesDescendants: true)
+        }
+    }
+
+    func isProjectAuthorized(_ scope: ProjectScope) -> Bool {
+        authorizedProjects.contains {
+            $0.id == scope.id
+                && ProjectToolContext.canonicalURL(for: $0.workingDirectory) == scope.workingDirectory
+        }
+    }
+
+    func authorizedProjectIDs(matching scopes: [ProjectScope]) -> Set<UUID> {
+        Set(scopes.filter(isProjectAuthorized).map(\.id))
+    }
+
+    mutating func authorizeProjects(_ scopes: [ProjectScope]) {
+        for scope in scopes {
+            let entry = AuthorizedProject(id: scope.id, workingDirectory: scope.workingDirectory)
+            authorizedProjects.removeAll { $0.id == scope.id }
+            authorizedProjects.append(entry)
+        }
+    }
+
+    mutating func authorizeFiles(_ paths: [String]) {
+        for path in paths {
+            appendFileScope(path: path, includesDescendants: false)
+        }
+    }
+
     public func allowsAutomatically(_ toolCall: ToolCall, signature: String) -> Bool {
+        allowsAutomatically(
+            toolCall,
+            signature: signature,
+            activeProjectScopes: nil,
+            commandWorkingDirectory: nil)
+    }
+
+    func allowsAutomatically(
+        _ toolCall: ToolCall,
+        signature: String,
+        activeProjectScopes: [ProjectScope]?,
+        commandWorkingDirectory: URL?
+    ) -> Bool {
         guard !toolCall.requiresFreshApproval || toolCall.function.name == ToolNames.executeCommand else {
             return false
         }
+        let scopes = fileScopes + workingScopes + projectFileScopes(from: activeProjectScopes)
         switch toolCall.function.name {
         case ToolNames.applyPatch:
-            let paths = toolCall.patchFileChanges.map(\.path)
-            return !paths.isEmpty && contains(paths, in: fileScopes + workingScopes)
+            let paths = toolCall.patchFileChanges.flatMap(\.affectedPaths)
+            return !paths.isEmpty && contains(paths, in: scopes)
+        case ToolNames.moveFile:
+            guard toolCall.function.arguments["overwrite"]?.boolValue != true,
+                  let source = toolCall.function.arguments["source"]?.stringValue,
+                  let destination = toolCall.function.arguments["destination"]?.stringValue,
+                  !source.isEmpty, !destination.isEmpty
+            else { return false }
+            return contains([source, destination], in: scopes)
         case ToolNames.executeCommand:
             guard let command = toolCall.function.arguments["command"]?.stringValue,
                   let targets = scopedFileCommandTargets(command, allowsRemoval: false)
             else { return false }
-            return contains(targets, in: fileScopes + workingScopes)
+            return contains(targets, in: scopes, relativeTo: commandWorkingDirectory)
         case ToolNames.appClick, ToolNames.appDrag, ToolNames.appType, ToolNames.appKey, ToolNames.appMenu:
-            return allowsScheduledRun(toolCall, signature: signature)
+            return allowsScheduledRun(
+                toolCall,
+                signature: signature,
+                activeProjectScopes: activeProjectScopes,
+                commandWorkingDirectory: commandWorkingDirectory)
         default:
             if Connector(toolName: toolCall.function.name) != nil {
                 return approvedToolSignatures.contains(signature)
@@ -397,12 +688,32 @@ public struct ToolAuthorizationContext: Codable {
 
     /// Scheduled runs retain their bounded file-edit authority independently of the composer.
     public func allowsScheduledRun(_ toolCall: ToolCall, signature: String) -> Bool {
-        let scopes = fileScopes + workingScopes
+        allowsScheduledRun(
+            toolCall,
+            signature: signature,
+            activeProjectScopes: nil,
+            commandWorkingDirectory: nil)
+    }
+
+    func allowsScheduledRun(
+        _ toolCall: ToolCall,
+        signature: String,
+        activeProjectScopes: [ProjectScope]?,
+        commandWorkingDirectory: URL?
+    ) -> Bool {
+        let scopes = fileScopes + workingScopes + projectFileScopes(from: activeProjectScopes)
         switch toolCall.function.name {
         case ToolNames.applyPatch:
-            let paths = toolCall.patchFileChanges.map(\.path)
+            let paths = toolCall.patchFileChanges.flatMap(\.affectedPaths)
             guard !paths.isEmpty else { return false }
             return contains(paths, in: scopes)
+        case ToolNames.moveFile:
+            guard toolCall.function.arguments["overwrite"]?.boolValue != true,
+                  let source = toolCall.function.arguments["source"]?.stringValue,
+                  let destination = toolCall.function.arguments["destination"]?.stringValue,
+                  !source.isEmpty, !destination.isEmpty
+            else { return false }
+            return contains([source, destination], in: scopes)
         case ToolNames.executeCommand:
             if approvedToolSignatures.contains(signature) {
                 return true
@@ -412,7 +723,7 @@ public struct ToolAuthorizationContext: Codable {
             else {
                 return false
             }
-            return contains(targets, in: scopes)
+            return contains(targets, in: scopes, relativeTo: commandWorkingDirectory)
         case ToolNames.runAppleScript:
             // Every script needs a fresh decision.
             return false
@@ -431,9 +742,13 @@ public struct ToolAuthorizationContext: Codable {
     public mutating func authorize(_ toolCall: ToolCall, signature: String) {
         switch toolCall.function.name {
         case ToolNames.applyPatch:
-            for path in toolCall.patchFileChanges.map(\.path) {
-                appendFileScope(path: path, includesDescendants: false)
-            }
+            authorizeFiles(toolCall.patchFileChanges.flatMap(\.affectedPaths))
+        case ToolNames.moveFile:
+            let paths = [
+                toolCall.function.arguments["source"]?.stringValue,
+                toolCall.function.arguments["destination"]?.stringValue
+            ].compactMap { $0 }.filter { !$0.isEmpty }
+            authorizeFiles(paths)
         case ToolNames.appClick, ToolNames.appDrag, ToolNames.appType, ToolNames.appKey, ToolNames.appMenu:
             if let app = toolCall.function.arguments["app"]?.stringValue {
                 applicationIDs.insert(app.lowercased())
@@ -470,16 +785,17 @@ public struct ToolAuthorizationContext: Codable {
         fileScopes.append(scope)
     }
 
-    private func normalizedURL(for path: String) -> URL {
-        URL(
-            fileURLWithPath: path,
-            relativeTo: workingDirectory ?? threadDirectory
-        ).standardizedFileURL.resolvingSymlinksInPath()
+    private func normalizedURL(for path: String, relativeTo base: URL? = nil) -> URL {
+        let url = URL(
+            fileURLWithPath: (path as NSString).expandingTildeInPath,
+            relativeTo: base ?? workingDirectory ?? threadDirectory
+        )
+        return ProjectToolContext.canonicalURL(for: url)
     }
 
-    private func contains(_ paths: [String], in scopes: [FileScope]) -> Bool {
+    private func contains(_ paths: [String], in scopes: [FileScope], relativeTo base: URL? = nil) -> Bool {
         paths.allSatisfy { path in
-            let candidate = normalizedURL(for: path)
+            let candidate = normalizedURL(for: path, relativeTo: base)
             return scopes.contains { $0.contains(candidate) }
         }
     }

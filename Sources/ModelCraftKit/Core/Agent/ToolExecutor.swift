@@ -46,6 +46,8 @@ enum ToolExecutor {
                 reply(try await toolCall.execute(with: FileTool.readFile).content)
             case ToolNames.applyPatch:
                 reply(try await toolCall.execute(with: FileTool.applyPatch).toolResult)
+            case ToolNames.moveFile:
+                reply(try await toolCall.execute(with: FileTool.moveFile).toolResult)
             case ToolNames.listDirectory:
                 reply(try await toolCall.execute(with: FileTool.listDirectory).toolResult)
             case ToolNames.searchMap:

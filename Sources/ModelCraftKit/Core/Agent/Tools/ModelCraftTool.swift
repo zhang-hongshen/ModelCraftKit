@@ -181,7 +181,8 @@ public enum ModelCraftTool {
                     let titleMatches = thread.title?.localizedCaseInsensitiveContains(query) == true
                     for (offset, message) in thread.conversation.enumerated() where message.status == .generated {
                         guard message.role == .user || message.role == .assistant ||
-                                (message.role == .tool && message.toolCall?.function.name == ToolNames.applyPatch),
+                                (message.role == .tool && (message.toolCall?.function.name == ToolNames.applyPatch
+                                    || message.toolCall?.function.name == ToolNames.moveFile)),
                               !message.content.isEmpty || !message.files.isEmpty else { continue }
                         let range = query.isEmpty ? nil : message.content.localizedStandardRange(of: query)
                         guard query.isEmpty || range != nil || titleMatches ||
@@ -208,6 +209,11 @@ public enum ModelCraftTool {
                         let directory = project.workingDirectory ?? match.thread.directory
                         for change in call.patchFileChanges where change.action == .edit {
                             let url = URL(fileURLWithPath: change.path, relativeTo: directory).standardizedFileURL
+                            if FileManager.default.fileExists(atPath: url.path) { paths.append(url.path) }
+                        }
+                        if call.function.name == ToolNames.moveFile,
+                           let destination = call.function.arguments["destination"]?.stringValue {
+                            let url = URL(fileURLWithPath: destination, relativeTo: directory).standardizedFileURL
                             if FileManager.default.fileExists(atPath: url.path) { paths.append(url.path) }
                         }
                     }
@@ -449,7 +455,7 @@ public enum ModelCraftTool {
 
     static let listProjects = Tool<ListProjectsInput, [ProjectOutput]>(
         name: ToolNames.listProjects,
-        description: "List the user's ModelCraft projects, newest first, with their project_id, title, working folder, reference paths, and number of threads. This is read-only; use it to find the project_id for search_projects or update_project.",
+        description: "List the user's ModelCraft projects, newest first, with their project_id, title, working folder, reference paths, and number of threads. This is read-only; use it to find project_id and working folders for search_projects, update_project, cross-project file tools, or execute_command.",
         parameters: []
     ) { _ in
         try await MainActor.run {

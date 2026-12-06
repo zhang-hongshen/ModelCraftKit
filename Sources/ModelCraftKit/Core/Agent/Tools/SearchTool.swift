@@ -80,7 +80,7 @@ enum SearchTool {
     
     static let searchProjects = Tool<SearchProjectsInput, [ProjectFileMatches]>(
         name: ToolNames.searchProjects,
-        description: "Search files across registered ModelCraft projects from any chat, including working folders and references. Returns matches grouped by project with absolute paths, locations and snippets. Read text matches with read_file. Cross-project access is read-only.",
+        description: "Search files across registered ModelCraft projects from any chat, including working folders and references. Returns matches grouped by project with absolute paths, locations and snippets. Read text matches with read_file. Changes in another project's working folder use apply_patch, move_file, or execute_command with user approval; project reference files are always read-only.",
         parameters: [
             .required("query", type: .string, description: "Filename, symbol, phrase or concept to find in project files."),
             .optional("project_id", type: .string, description: "Project UUID from list_projects. Omit to search all registered projects."),
