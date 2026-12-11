@@ -582,7 +582,7 @@ public struct ToolAuthorizationContext: Codable {
         self.threadDirectory = threadDirectory
     }
 
-    public init(from decoder: Decoder) throws {
+    public init(from decoder: any Swift.Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         fileScopes = try container.decodeIfPresent([FileScope].self, forKey: .fileScopes) ?? []
         authorizedProjects = try container.decodeIfPresent([AuthorizedProject].self, forKey: .authorizedProjects) ?? []

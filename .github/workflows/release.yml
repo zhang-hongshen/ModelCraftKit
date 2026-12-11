@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Publish release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --force --tags origin
+
+      - name: Generate release notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
+            git for-each-ref --format='%(contents:body)' "refs/tags/$TAG" > notes.md
+          else
+            git log --no-merges --pretty='%s' "${PREVIOUS_TAG:+$PREVIOUS_TAG..}$TAG" | awk '{print NR ". " $0}' > notes.md
+          fi
+          cat notes.md
+
+      - name: Create GitHub Release
+        run: |
+          flags=(--verify-tag)
+          [[ "$VERSION" != *-* ]] || flags+=(--prerelease)
+          gh release create "$TAG" "${flags[@]}" --title "$VERSION" --notes-file notes.md
