@@ -220,10 +220,6 @@ public final class AgentExecutor {
             ?? UserDefaults.modelCraft.string(forKey: UserDefaults.toolPermissionMode)
                 .flatMap(ToolPermissionMode.init(rawValue:))
             ?? UserDefaultSettings.toolPermissionMode
-        if !isUnattended, permissionMode == .readOnly, !toolCall.isReadOnly {
-            let message = "Read Only mode does not allow this action. Ask the user to change the permission mode if changes are needed."
-            return (.error(message), .tool(message))
-        }
         if toolCall.function.name == ToolNames.task {
             do {
                 let output = try await toolCall.execute(with: TaskTool.task(threadID: thread.id))
@@ -283,11 +279,6 @@ public final class AgentExecutor {
         let unauthorizedProjects = targetOtherProjects.filter { !persistedAuthorizedIDs.contains($0.id) }
         let hasUnauthorizedOtherProject = !unauthorizedProjects.isEmpty
 
-        if !isUnattended, permissionMode == .readOnly, hasUnauthorizedOtherProject {
-            let message = "Read Only mode does not allow running commands in another project without cross-project authorization. Use search_projects, list_directory, or read_file, or ask the user to change the permission mode."
-            return (.error(message), .tool(message))
-        }
-
         let requiresApproval = hasUnauthorizedOtherProject
             || toolCall.requiresUserApproval
             || (!isUnattended && permissionMode == .ask
@@ -304,7 +295,7 @@ public final class AgentExecutor {
                 commandWorkingDirectory: commandWorkingDirectory) == true
         } else {
             switch permissionMode {
-            case .readOnly, .ask:
+            case .ask:
                 isAuthorized = false
             case .auto:
                 isAuthorized = thread.toolAuthorization?.allowsAutomatically(
@@ -345,7 +336,7 @@ public final class AgentExecutor {
                     request.allowsAlways = true
                 case .auto:
                     request.allowsAlways = !toolCall.requiresFreshApproval
-                case .ask, .readOnly:
+                case .ask:
                     request.allowsAlways = false
                 }
             } else {
@@ -839,7 +830,6 @@ public struct ToolAuthorizationContext: Codable {
 
 /// How much the agent may do without asking, chosen in the composer.
 public enum ToolPermissionMode: String, CaseIterable, Identifiable {
-    case readOnly
     case ask
     case auto
     case fullAccess
@@ -848,7 +838,6 @@ public enum ToolPermissionMode: String, CaseIterable, Identifiable {
 
     public var title: LocalizedStringResource {
         switch self {
-        case .readOnly: "Read Only"
         case .ask: "Ask Every Time"
         case .auto: "Auto"
         case .fullAccess: "Full Access"
@@ -857,7 +846,6 @@ public enum ToolPermissionMode: String, CaseIterable, Identifiable {
 
     public var systemImage: String {
         switch self {
-        case .readOnly: "eye"
         case .ask: "hand.raised"
         case .auto: "bolt"
         case .fullAccess: "lock.open"

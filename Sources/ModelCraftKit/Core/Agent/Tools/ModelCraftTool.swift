@@ -354,7 +354,7 @@ public enum ModelCraftTool {
 
     static let deleteThread = Tool<ThreadIDInput, ThreadDeletionOutput>(
         name: ToolNames.deleteThread,
-        description: "Permanently delete a ModelCraft chat, its messages, originating tasks and thread working folder. Read read_thread first to verify the target. Requires fresh approval in Auto/Ask mode (Full Access skips approval); blocked in Read Only and unattended runs. Executing chats cannot be deleted, including this running chat. Returns the deleted thread_id. Shared attachments are collected later when unreferenced.",
+        description: "Permanently delete a ModelCraft chat, its messages, originating tasks and thread working folder. Read read_thread first to verify the target. Requires fresh approval in Auto/Ask mode (Full Access skips approval); blocked in unattended runs. Executing chats cannot be deleted, including this running chat. Returns the deleted thread_id. Shared attachments are collected later when unreferenced.",
         parameters: [.required("thread_id", type: .string, description: "Exact chat identifier verified with read_thread. Deletion cannot be undone.")]
     ) { input in
         try await MainActor.run {
@@ -367,7 +367,7 @@ public enum ModelCraftTool {
 
     static let deleteThreadMessages = Tool<ThreadMessagesDeleteInput, ThreadDeletionOutput>(
         name: ToolNames.deleteThreadMessages,
-        description: "Permanently delete a user message and all following messages in an idle ModelCraft chat, preserving complete earlier tool-call turns. Use read_thread to verify the user message_id and affected history first. Invalidates affected task checkpoints and stale summaries through the same model operation used by resend. Requires fresh approval in Auto/Ask mode (Full Access skips approval); blocked in Read Only and unattended runs. Executing chats cannot be edited. Returns the deleted message count; does not resend or start inference.",
+        description: "Permanently delete a user message and all following messages in an idle ModelCraft chat, preserving complete earlier tool-call turns. Use read_thread to verify the user message_id and affected history first. Invalidates affected task checkpoints and stale summaries through the same model operation used by resend. Requires fresh approval in Auto/Ask mode (Full Access skips approval); blocked in unattended runs. Executing chats cannot be edited. Returns the deleted message count; does not resend or start inference.",
         parameters: [
             .required("thread_id", type: .string, description: "Idle chat identifier verified with read_thread."),
             .required("message_id", type: .string, description: "User message from read_thread. This message and the entire following history will be deleted; cannot be undone."),

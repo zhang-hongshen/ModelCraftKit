@@ -328,7 +328,7 @@ extension ToolCall {
         }
     }
 
-    /// Read-only mode also blocks local writes that normally need no approval.
+    /// Whether this tool call only reads state without creating, modifying, or deleting data.
     public var isReadOnly: Bool {
         if let tool = ToolDefinition.hostTool(named: function.name) { return tool.isReadOnly }
         switch function.name {
