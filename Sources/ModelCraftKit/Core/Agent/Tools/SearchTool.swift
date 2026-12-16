@@ -102,12 +102,14 @@ enum SearchTool {
                 ]
             ) { input in
                 try Task.checkCancellation()
+                let additionalDirs = ProjectToolContext.additionalWorkingDirectories
                 let actor = ProjectModelActor(modelContainer: ModelContainer.shared)
                 let results = await actor.searchProject(
                     projectID: projectID,
                     query: input.query,
                     purpose: ProjectSearchPurpose(rawValue: input.purpose ?? "") ?? .automatic,
-                    numOfResults: input.numOfResults)
+                    numOfResults: input.numOfResults,
+                    additionalWorkingDirectories: additionalDirs)
                 try Task.checkCancellation()
                 return SearchProjectOutput(results: results)
             }

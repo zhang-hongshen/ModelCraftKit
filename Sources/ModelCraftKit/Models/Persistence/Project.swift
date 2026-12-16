@@ -54,12 +54,14 @@ extension Project {
     public func search(
         query: String,
         purpose: ProjectSearchPurpose = .automatic,
-        numOfResults: Int = 10
+        numOfResults: Int = 10,
+        additionalWorkingDirectories: [URL] = []
     ) async -> [ProjectSearchResult] {
         await ProjectSearchIndex(dbPath: dbPath).search(
             query: query,
             purpose: purpose,
             workingDirectory: workingDirectory,
+            additionalWorkingDirectories: additionalWorkingDirectories,
             resources: resources,
             limit: numOfResults)
     }

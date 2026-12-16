@@ -42,12 +42,14 @@ actor ProjectModelActor {
         projectID: PersistentIdentifier,
         query: String,
         purpose: ProjectSearchPurpose,
-        numOfResults: Int? = nil
+        numOfResults: Int? = nil,
+        additionalWorkingDirectories: [URL] = []
     ) async -> [ProjectSearchResult] {
         guard let project = modelContext.model(for: projectID) as? Project else { return [] }
         return await project.search(
             query: query,
             purpose: purpose,
-            numOfResults: numOfResults ?? 10)
+            numOfResults: numOfResults ?? 10,
+            additionalWorkingDirectories: additionalWorkingDirectories)
     }
 }

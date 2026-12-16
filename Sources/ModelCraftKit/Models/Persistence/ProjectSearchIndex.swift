@@ -122,19 +122,21 @@ public final class ProjectSearchIndex {
         query: String,
         purpose: ProjectSearchPurpose,
         workingDirectory: URL?,
+        additionalWorkingDirectories: [URL] = [],
         resources: [URL],
         limit: Int
     ) async -> [ProjectSearchResult] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty, limit > 0 else { return [] }
 
-        let roots = ([workingDirectory].compactMap { $0 } + resources)
+        let roots = ([workingDirectory].compactMap { $0 } + additionalWorkingDirectories + resources)
             .map(\.standardizedFileURL)
         let accessedRoots = roots.filter { $0.startAccessingSecurityScopedResource() }
         defer { accessedRoots.forEach { $0.stopAccessingSecurityScopedResource() } }
 
         let files = collectFiles(
             workingDirectory: workingDirectory?.standardizedFileURL,
+            additionalWorkingDirectories: additionalWorkingDirectories.map(\.standardizedFileURL),
             resources: resources.map(\.standardizedFileURL))
         await synchronize(files)
         guard !Task.isCancelled else { return [] }
@@ -251,7 +253,11 @@ public final class ProjectSearchIndex {
             """)
     }
 
-    private func collectFiles(workingDirectory: URL?, resources: [URL]) -> [FileCandidate] {
+    private func collectFiles(
+        workingDirectory: URL?,
+        additionalWorkingDirectories: [URL],
+        resources: [URL]
+    ) -> [FileCandidate] {
         var files: [String: FileCandidate] = [:]
         if let workingDirectory {
             for url in recursiveFiles(at: workingDirectory) {
@@ -259,6 +265,21 @@ public final class ProjectSearchIndex {
                     for: url,
                     displayPath: relativePath(of: url, under: workingDirectory),
                     source: .workspace)
+                else { continue }
+                files[candidate.url.path] = candidate
+            }
+        }
+
+        for directory in additionalWorkingDirectories {
+            let prefix = directory.lastPathComponent
+            for url in recursiveFiles(at: directory) {
+                guard files[url.path] == nil,
+                      let candidate = candidate(
+                        for: url,
+                        displayPath: prefix.isEmpty
+                            ? relativePath(of: url, under: directory)
+                            : "\(prefix)/\(relativePath(of: url, under: directory))",
+                        source: .workspace)
                 else { continue }
                 files[candidate.url.path] = candidate
             }

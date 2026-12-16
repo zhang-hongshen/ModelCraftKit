@@ -32,6 +32,52 @@ public final class ThreadService {
         didSet { executor.permissionModeOverride = permissionModeOverride }
     }
 
+    /// Extra writable working directories authorized alongside the project's primary `workingDirectory`.
+    public var additionalWorkingDirectories: [URL] = [] {
+        didSet {
+            let normalized = Self.normalizeWorkingDirectories(additionalWorkingDirectories)
+            if normalized != additionalWorkingDirectories {
+                additionalWorkingDirectories = normalized
+                return
+            }
+            executor.additionalWorkingDirectories = normalized
+        }
+    }
+
+    @discardableResult
+    public func addWorkingDirectory(_ url: URL) throws -> URL {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: resolved.path])
+        }
+        if !additionalWorkingDirectories.contains(resolved) {
+            additionalWorkingDirectories.append(resolved)
+        }
+        return resolved
+    }
+
+    @discardableResult
+    public func removeWorkingDirectory(_ url: URL) -> Bool {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let before = additionalWorkingDirectories.count
+        additionalWorkingDirectories.removeAll { $0 == resolved }
+        return additionalWorkingDirectories.count != before
+    }
+
+    private static func normalizeWorkingDirectories(_ directories: [URL]) -> [URL] {
+        var seen: Set<String> = []
+        var result: [URL] = []
+        for url in directories {
+            let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
+            if seen.insert(normalized.path).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
+    }
+
     /// Optional callback for streaming execution events to non-SwiftUI hosts such as a CLI.
     @ObservationIgnored
     public var onEvent: (@MainActor (ExecutionEvent) -> Void)? {
@@ -244,7 +290,11 @@ public final class ThreadService {
         }
         try await AgentMemory.compact(model: model, thread: thread, ticket: thread.activeTicket)
         thread.tokenCount = try await LMService.shared.tokenCount(
-            model: model, messages: AgentMemory.prompt(thread: thread, ticket: thread.activeTicket),
+            model: model,
+            messages: AgentMemory.prompt(
+                thread: thread,
+                ticket: thread.activeTicket,
+                additionalWorkingDirectories: additionalWorkingDirectories),
             tools: ToolDefinition.allToolSchema(for: thread))
         onEvent?(.tokenCountUpdated(thread.tokenCount))
     }
@@ -288,7 +338,11 @@ public final class ThreadService {
                             }, prepareInput: {
                                 @MainActor func prepare() async throws -> LMService.PreparedInput {
                                     try await LMService.shared.prepare(
-                                        model: model, messages: AgentMemory.prompt(thread: thread, ticket: ticket),
+                                        model: model,
+                                        messages: AgentMemory.prompt(
+                                            thread: thread,
+                                            ticket: ticket,
+                                            additionalWorkingDirectories: self.additionalWorkingDirectories),
                                         tools: ToolDefinition.allToolSchema(for: thread))
                                 }
                                 let input = try await prepare()

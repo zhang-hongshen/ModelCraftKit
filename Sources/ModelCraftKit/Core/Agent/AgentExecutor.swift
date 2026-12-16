@@ -21,6 +21,9 @@ public final class AgentExecutor {
     public var permissionModeOverride: ToolPermissionMode?
 
     @MainActor
+    public var additionalWorkingDirectories: [URL] = []
+
+    @MainActor
     public var onEvent: (@MainActor (ExecutionEvent) -> Void)?
 
     public init(interactionCoordinator: UserInteractionCoordinator, isUnattended: Bool = false) {
@@ -57,15 +60,17 @@ public final class AgentExecutor {
 
         try await ProjectToolContext.$projectID.withValue(project?.id) {
             try await ProjectToolContext.$workingDirectory.withValue(project?.workingDirectory) {
-                try await ProjectToolContext.$threadDirectory.withValue(thread.directory) {
-                    try await ProjectToolContext.$readOnlyFiles.withValue((project?.resources ?? []) + [ResourceStore.directory]) {
-                        try await runLoop(
-                            model: model,
-                            thread: thread,
-                            ticket: ticket,
-                            hasQueuedMessages: hasQueuedMessages,
-                            insertQueuedMessages: insertQueuedMessages,
-                            prepareInput: prepareInput)
+                try await ProjectToolContext.$additionalWorkingDirectories.withValue(additionalWorkingDirectories) {
+                    try await ProjectToolContext.$threadDirectory.withValue(thread.directory) {
+                        try await ProjectToolContext.$readOnlyFiles.withValue((project?.resources ?? []) + [ResourceStore.directory]) {
+                            try await runLoop(
+                                model: model,
+                                thread: thread,
+                                ticket: ticket,
+                                hasQueuedMessages: hasQueuedMessages,
+                                insertQueuedMessages: insertQueuedMessages,
+                                prepareInput: prepareInput)
+                        }
                     }
                 }
             }
@@ -267,8 +272,12 @@ public final class AgentExecutor {
             targetOtherProjects = []
         }
 
-        let persistedAuthorizedProjects = otherProjects.filter {
-            thread.toolAuthorization?.isProjectAuthorized($0) == true
+        let additionalCanonical = additionalWorkingDirectories.map(ProjectToolContext.canonicalURL(for:))
+        let persistedAuthorizedProjects = otherProjects.filter { scope in
+            thread.toolAuthorization?.isProjectAuthorized(scope) == true
+                || additionalCanonical.contains(where: {
+                    ProjectToolContext.containsPath(scope.workingDirectory, inside: $0)
+                })
         }
         let persistedAuthorizedIDs = Set(persistedAuthorizedProjects.map(\.id))
         let unauthorizedProjects = targetOtherProjects.filter { !persistedAuthorizedIDs.contains($0.id) }
@@ -291,6 +300,7 @@ public final class AgentExecutor {
                 toolCall,
                 signature: signature,
                 activeProjectScopes: persistedAuthorizedProjects,
+                additionalWorkingDirectories: additionalWorkingDirectories,
                 commandWorkingDirectory: commandWorkingDirectory) == true
         } else {
             switch permissionMode {
@@ -301,6 +311,7 @@ public final class AgentExecutor {
                     toolCall,
                     signature: signature,
                     activeProjectScopes: persistedAuthorizedProjects,
+                    additionalWorkingDirectories: additionalWorkingDirectories,
                     commandWorkingDirectory: commandWorkingDirectory) == true
             case .fullAccess:
                 isAuthorized = true
@@ -650,12 +661,16 @@ public struct ToolAuthorizationContext: Codable {
         _ toolCall: ToolCall,
         signature: String,
         activeProjectScopes: [ProjectScope]?,
+        additionalWorkingDirectories: [URL] = [],
         commandWorkingDirectory: URL?
     ) -> Bool {
         guard !toolCall.requiresFreshApproval || toolCall.function.name == ToolNames.executeCommand else {
             return false
         }
-        let scopes = fileScopes + workingScopes + projectFileScopes(from: activeProjectScopes)
+        let additionalScopes = additionalWorkingDirectories.map {
+            FileScope(url: ProjectToolContext.canonicalURL(for: $0), includesDescendants: true)
+        }
+        let scopes = fileScopes + workingScopes + additionalScopes + projectFileScopes(from: activeProjectScopes)
         switch toolCall.function.name {
         case ToolNames.applyPatch:
             let paths = toolCall.patchFileChanges.flatMap(\.affectedPaths)
@@ -699,9 +714,13 @@ public struct ToolAuthorizationContext: Codable {
         _ toolCall: ToolCall,
         signature: String,
         activeProjectScopes: [ProjectScope]?,
+        additionalWorkingDirectories: [URL] = [],
         commandWorkingDirectory: URL?
     ) -> Bool {
-        let scopes = fileScopes + workingScopes + projectFileScopes(from: activeProjectScopes)
+        let additionalScopes = additionalWorkingDirectories.map {
+            FileScope(url: ProjectToolContext.canonicalURL(for: $0), includesDescendants: true)
+        }
+        let scopes = fileScopes + workingScopes + additionalScopes + projectFileScopes(from: activeProjectScopes)
         switch toolCall.function.name {
         case ToolNames.applyPatch:
             let paths = toolCall.patchFileChanges.flatMap(\.affectedPaths)

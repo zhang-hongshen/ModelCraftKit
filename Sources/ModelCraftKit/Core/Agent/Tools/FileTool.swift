@@ -379,6 +379,7 @@ enum FileTool {
     ) throws {
         let candidate = ProjectToolContext.canonicalURL(for: url)
         let workingDirectory = ProjectToolContext.workingDirectory.map(ProjectToolContext.canonicalURL(for:))
+        let additionalDirectories = ProjectToolContext.additionalWorkingDirectories.map(ProjectToolContext.canonicalURL(for:))
 
         for reference in readOnlyReferences {
             if ProjectToolContext.containsPath(candidate, inside: reference)
@@ -391,9 +392,16 @@ enum FileTool {
             if let workingDirectory, ProjectToolContext.containsPath(workingDirectory, inside: candidate) {
                 throw FileToolError.cannotModifyProjectRoot
             }
+            for additional in additionalDirectories where ProjectToolContext.containsPath(additional, inside: candidate) {
+                throw FileToolError.cannotModifyProjectRoot
+            }
             for scope in otherProjects where ProjectToolContext.containsPath(scope.workingDirectory, inside: candidate) {
                 throw FileToolError.cannotModifyProjectRoot
             }
+        }
+
+        if additionalDirectories.contains(where: { ProjectToolContext.containsPath(candidate, inside: $0) }) {
+            return
         }
 
         let matchedOtherProjects = otherProjects.filter {

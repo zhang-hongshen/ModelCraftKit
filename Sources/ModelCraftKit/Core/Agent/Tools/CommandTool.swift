@@ -20,6 +20,8 @@ struct ProjectScope: Sendable, Hashable {
 enum ProjectToolContext {
     @TaskLocal static var projectID: UUID?
     @TaskLocal static var workingDirectory: URL?
+    /// Extra writable directories authorized for this run alongside `workingDirectory`.
+    @TaskLocal static var additionalWorkingDirectories: [URL] = []
     /// `Thread.directory` of the running thread; bound by `AgentExecutor.run` for every turn.
     @TaskLocal static var threadDirectory: URL = .temporaryDirectory
     @TaskLocal static var readOnlyFiles: [URL] = []
@@ -85,15 +87,26 @@ enum ProjectToolContext {
     static func allReadOnlyReferencePaths() throws -> [URL] {
         let projects = try ModelContainer.shared.mainContext.fetch(Project.fetch())
         let projectReferences = projects.flatMap(\.resources)
-        let paths = readOnlyFiles + [ResourceStore.directory] + projectReferences
-        return Array(Set(paths.map(canonicalURL(for:))))
+        let additionalCanonical = additionalWorkingDirectories.map(canonicalURL(for:))
+        let resourceStoreCanonical = canonicalURL(for: ResourceStore.directory)
+        let paths = (readOnlyFiles + projectReferences)
+            .map(canonicalURL(for:))
+            .filter { candidate in
+                !additionalCanonical.contains(where: { containsPath(candidate, inside: $0) })
+            }
+        return Array(Set(paths + [resourceStoreCanonical]))
     }
 
     @MainActor
     static func allReadOnlyReferenceMatchPaths() throws -> [URL] {
         let projects = try ModelContainer.shared.mainContext.fetch(Project.fetch())
         let projectReferences = projects.flatMap(\.resources)
-        let paths = readOnlyFiles + [ResourceStore.directory] + projectReferences
+        let additionalCanonical = additionalWorkingDirectories.map(canonicalURL(for:))
+        let filteredReferences = (readOnlyFiles + projectReferences).filter { candidate in
+            let canonical = canonicalURL(for: candidate)
+            return !additionalCanonical.contains(where: { containsPath(canonical, inside: $0) })
+        }
+        let paths = filteredReferences + [ResourceStore.directory]
         return Array(Set(paths.flatMap { [$0.standardizedFileURL, canonicalURL(for: $0)] }))
     }
 
@@ -104,18 +117,33 @@ enum ProjectToolContext {
         readOnlyPaths: [URL]
     ) {
         let projects = try ModelContainer.shared.mainContext.fetch(Project.fetch())
+        let additionalCanonical = additionalWorkingDirectories.map(canonicalURL(for:))
         var unauthorized: [URL] = []
-        var authorizedWorking: [URL] = []
-        var readOnly: [URL] = readOnlyFiles + [ResourceStore.directory]
+        var authorizedWorking: [URL] = additionalWorkingDirectories
+        var readOnly: [URL] = readOnlyFiles.filter { candidate in
+            let canonical = canonicalURL(for: candidate)
+            return !additionalCanonical.contains(where: { containsPath(canonical, inside: $0) })
+        } + [ResourceStore.directory]
 
         for project in projects {
+            let coveredByAdditional = project.workingDirectory.map { dir in
+                let canonical = canonicalURL(for: dir)
+                return additionalCanonical.contains(where: { containsPath(canonical, inside: $0) })
+            } ?? false
+
             if project.id == projectID {
-                readOnly.append(contentsOf: project.resources)
-            } else if authorizedProjectIDs.contains(project.id) {
+                readOnly.append(contentsOf: project.resources.filter { candidate in
+                    let canonical = canonicalURL(for: candidate)
+                    return !additionalCanonical.contains(where: { containsPath(canonical, inside: $0) })
+                })
+            } else if authorizedProjectIDs.contains(project.id) || coveredByAdditional {
                 if let workingDirectory = project.workingDirectory {
                     authorizedWorking.append(workingDirectory)
                 }
-                readOnly.append(contentsOf: project.resources)
+                readOnly.append(contentsOf: project.resources.filter { candidate in
+                    let canonical = canonicalURL(for: candidate)
+                    return !additionalCanonical.contains(where: { containsPath(canonical, inside: $0) })
+                })
             } else {
                 if let workingDirectory = project.workingDirectory {
                     unauthorized.append(workingDirectory)

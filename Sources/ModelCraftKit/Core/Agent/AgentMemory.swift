@@ -5,7 +5,11 @@ import MLXLMCommon
 /// One policy for memory assembly and compaction; values stay on their scoped owners.
 @MainActor
 public enum AgentMemory {
-    public static func system(thread: Thread, ticket: Ticket? = nil) throws -> Message {
+    public static func system(
+        thread: Thread,
+        ticket: Ticket? = nil,
+        additionalWorkingDirectories: [URL] = []
+    ) throws -> Message {
         let context = ModelContext(thread.modelContext?.container ?? ModelContainer.shared)
         let userNotes = try context.fetch(MemoryNote.fetch(projectID: nil))
         let projectNotes = try thread.project.map { try context.fetch(MemoryNote.fetch(projectID: $0.id)) } ?? []
@@ -13,7 +17,8 @@ public enum AgentMemory {
             userNotes: userNotes, projectNotes: projectNotes,
             project: thread.project,
             summary: ticket == nil ? thread.summary : nil,
-            ticket: ticket)
+            ticket: ticket,
+            additionalWorkingDirectories: additionalWorkingDirectories)
     }
 
     public static func context(thread: Thread, ticket: Ticket? = nil) -> [Message] {
@@ -28,8 +33,17 @@ public enum AgentMemory {
         return Array(history.dropFirst(index))
     }
 
-    public static func prompt(thread: Thread, ticket: Ticket? = nil) throws -> [MLXLMCommon.Chat.Message] {
-        LMService.shared.protocolMessages([try system(thread: thread, ticket: ticket)] + context(thread: thread, ticket: ticket))
+    public static func prompt(
+        thread: Thread,
+        ticket: Ticket? = nil,
+        additionalWorkingDirectories: [URL] = []
+    ) throws -> [MLXLMCommon.Chat.Message] {
+        LMService.shared.protocolMessages(
+            [try system(
+                thread: thread,
+                ticket: ticket,
+                additionalWorkingDirectories: additionalWorkingDirectories)]
+            + context(thread: thread, ticket: ticket))
     }
 
     /// The first task in a thread starts with its existing conversation, including imports.
