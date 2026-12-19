@@ -16,9 +16,11 @@ final class AudioRecorder: @unchecked Sendable {
     static let sampleRate: Double = 16000
 
     private let engine = AVAudioEngine()
+    private let engineQueue = DispatchQueue(label: "com.zhanghongshen.ModelCraftKit.AudioRecorder")
     private let lock = NSLock()
     private var samples: [Float] = []
     private var rms: Float = 0
+    private var isTapInstalled = false
 
     /// The loudness of the latest captured buffer, scaled to 0...1.
     var level: Float {
@@ -30,40 +32,66 @@ final class AudioRecorder: @unchecked Sendable {
     }
 
     func start() async throws {
-        try await Self.requestMicrophoneAccess()
-        try startEngine()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            engineQueue.async { [self] in
+                do {
+                    try startEngine()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     func stop() {
-        if engine.isRunning {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
         lock.withLock {
             samples.removeAll()
             rms = 0
         }
+        engineQueue.async { [self] in
+            stopEngine()
+        }
     }
 
     /// Stops capture and transfers the complete recording before clearing the meter.
-    func finish() -> [Float] {
-        if engine.isRunning {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+    func finish() async -> [Float] {
+        await withCheckedContinuation { continuation in
+            engineQueue.async { [self] in
+                stopEngine()
+                let recording = lock.withLock {
+                    let captured = samples
+                    samples.removeAll()
+                    rms = 0
+                    return captured
+                }
+                continuation.resume(returning: recording)
+            }
         }
-        return lock.withLock {
-            let recording = samples
-            samples.removeAll()
-            rms = 0
-            return recording
+    }
+
+    private func stopEngine() {
+        if isTapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            isTapInstalled = false
+        }
+        if engine.isRunning {
+            engine.stop()
         }
     }
 
     private func startEngine() throws {
+        stopEngine()
+        lock.withLock {
+            samples.removeAll()
+            rms = 0
+        }
+
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         // The input can expose several channels; the first carries the microphone signal.
         guard inputFormat.sampleRate > 0,
+              inputFormat.channelCount > 0,
               let monoFormat = AVAudioFormat(
                   commonFormat: .pcmFormatFloat32,
                   sampleRate: inputFormat.sampleRate,
@@ -76,9 +104,7 @@ final class AudioRecorder: @unchecked Sendable {
                   interleaved: false),
               let converter = AVAudioConverter(from: monoFormat, to: captureFormat)
         else {
-            throw NSError(domain: "AudioRecorder", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Failed to create the microphone capture format"
-            ])
+            throw STTError.unavailableInputDevice
         }
 
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
@@ -92,11 +118,12 @@ final class AudioRecorder: @unchecked Sendable {
                 self.rms = rms
             }
         }
+        isTapInstalled = true
         engine.prepare()
         do {
             try engine.start()
         } catch {
-            input.removeTap(onBus: 0)
+            stopEngine()
             throw error
         }
     }
@@ -107,7 +134,8 @@ final class AudioRecorder: @unchecked Sendable {
         captureFormat: AVAudioFormat,
         converter: AVAudioConverter
     ) -> [Float]? {
-        guard let channel = buffer.floatChannelData?[0],
+        guard buffer.frameLength > 0,
+              let channel = buffer.floatChannelData?[0],
               let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
         else { return nil }
         mono.frameLength = buffer.frameLength
@@ -135,25 +163,17 @@ final class AudioRecorder: @unchecked Sendable {
             count: Int(converted.frameLength)))
     }
 
-    private static func requestMicrophoneAccess() async throws {
+    static func requestMicrophoneAccess() async throws {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return
         case .notDetermined:
             let granted = await AVAudioApplication.requestRecordPermission()
             if !granted {
-                throw MicrophonePermissionError.denied
+                throw STTError.microphonePermissionDenied
             }
         default:
-            throw MicrophonePermissionError.denied
+            throw STTError.microphonePermissionDenied
         }
-    }
-}
-
-enum MicrophonePermissionError: LocalizedError {
-    case denied
-
-    var errorDescription: String? {
-        "Microphone access is required for recording. Please grant access in System Settings > Privacy & Security > Microphone."
     }
 }
