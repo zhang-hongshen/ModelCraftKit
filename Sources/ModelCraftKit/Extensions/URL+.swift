@@ -8,6 +8,7 @@
 import Foundation
 import AVFoundation
 import PDFKit
+import Synchronization
 import Vision
 import UniformTypeIdentifiers
 
@@ -16,10 +17,22 @@ import MLXAudioCore
 
 extension URL {
 
-    /// Product data belongs to ModelCraft, independently of the calling executable.
+    /// Product data shared across ModelCraft clients (connectors, adapters, holiday caches).
     public static let appSupportDirectory = URL.applicationSupportDirectory.appending(
         path: "com.zhanghongshen.ModelCraft",
         directoryHint: .isDirectory)
+
+    private static let configuredStorageDirectory = Mutex<URL?>(nil)
+
+    /// Root directory for this client's session data (SwiftData store, thread folders,
+    /// resources, drafts, and search indexes). Defaults to `appSupportDirectory`.
+    public static var storageDirectory: URL {
+        configuredStorageDirectory.withLock { $0 } ?? appSupportDirectory
+    }
+
+    static func setStorageDirectory(_ directory: URL) {
+        configuredStorageDirectory.withLock { $0 = directory.standardizedFileURL }
+    }
 
     /// Moves the `Application Support/ModelCraft` folder used before the app's folder was
     /// named after its bundle ID.

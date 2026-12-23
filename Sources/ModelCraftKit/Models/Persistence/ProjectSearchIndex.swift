@@ -110,6 +110,8 @@ public final class ProjectSearchIndex {
     private var db: OpaquePointer?
 
     public init(dbPath: String) {
+        let directory = URL(fileURLWithPath: dbPath).deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         sqlite3_open(dbPath, &db)
         prepareSchema()
     }

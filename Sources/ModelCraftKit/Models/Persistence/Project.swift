@@ -47,7 +47,9 @@ extension Project {
 extension Project {
 
     private var dbPath: String {
-        let folder = URL.documentsDirectory
+        let folder = URL.storageDirectory.appending(
+            path: "SearchIndexes",
+            directoryHint: .isDirectory)
         return folder.appendingPathComponent("\(id.uuidString).fts5").path
     }
 
@@ -71,6 +73,7 @@ extension Project {
     }
 
     public func removeIndex<T>(_ urls: T) where T: Swift.Collection, T.Element == URL {
+        guard FileManager.default.fileExists(atPath: dbPath) else { return }
         ProjectSearchIndex(dbPath: dbPath).remove(paths: urls.map(\.standardizedFileURL.path))
     }
 

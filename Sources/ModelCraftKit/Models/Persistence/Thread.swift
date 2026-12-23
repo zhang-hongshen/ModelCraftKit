@@ -72,7 +72,7 @@ extension Thread {
 
     /// The thread's working folder and media staging area. Shared resources live separately.
     public var directory: URL {
-        URL.appSupportDirectory.appending(
+        URL.storageDirectory.appending(
             path: "Threads/\(id.uuidString)",
             directoryHint: .isDirectory)
     }

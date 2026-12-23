@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Synchronization
 import SwiftData
 
 extension ModelContainer {
@@ -16,32 +17,63 @@ extension ModelContainer {
         Ticket.self, MemoryNote.self,
     ])
 
-    private static var configuredStore: ModelConfiguration?
+    private struct ConfigurationState: Sendable {
+        var storeURL: URL?
+        var isStoredInMemoryOnly: Bool?
+    }
 
-    /// Configures `shared` before its first access. Call at process launch when a host
-    /// needs a custom store location or an explicit persistent/in-memory store.
+    private static let configurationState = Mutex(ConfigurationState())
+
+    /// Whether `shared` uses an in-memory store rather than an on-disk SQLite store.
+    public static var isStoredInMemoryOnly: Bool {
+        if let configured = configurationState.withLock({ $0.isStoredInMemoryOnly }) {
+            return configured
+        }
+#if DEBUG
+        return true
+#else
+        return false
+#endif
+    }
+
+    /// Default on-disk SwiftData store path inside `URL.storageDirectory`.
+    public static var defaultStoreURL: URL {
+        URL.storageDirectory.appending(path: "ModelCraft.store")
+    }
+
+    /// Configures `shared` and session storage before first access. Call at process launch
+    /// when a host needs to override the session storage directory, store file URL, or
+    /// persistent/in-memory mode.
     public static func configureShared(
+        storageDirectory: URL? = nil,
         url: URL? = nil,
         isStoredInMemoryOnly: Bool = false
     ) {
-        if let url {
-            configuredStore = ModelConfiguration(schema: schema, url: url)
-        } else {
-            configuredStore = ModelConfiguration(
-                schema: schema, isStoredInMemoryOnly: isStoredInMemoryOnly)
+        if let storageDirectory {
+            URL.setStorageDirectory(storageDirectory)
+        }
+        configurationState.withLock { state in
+            state.storeURL = url
+            state.isStoredInMemoryOnly = url == nil ? isStoredInMemoryOnly : false
         }
     }
 
     public static let shared: ModelContainer = {
+        let state = configurationState.withLock { $0 }
         let modelConfiguration: ModelConfiguration
-        if let configuredStore {
-            modelConfiguration = configuredStore
-        } else {
-#if DEBUG
+        if let url = state.storeURL {
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            modelConfiguration = ModelConfiguration(schema: schema, url: url)
+        } else if isStoredInMemoryOnly {
             modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-#else
-            modelConfiguration = ModelConfiguration(schema: schema)
-#endif
+        } else {
+            let url = defaultStoreURL
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            modelConfiguration = ModelConfiguration(schema: schema, url: url)
         }
 
         do {

@@ -120,9 +120,11 @@ extension Message {
     
     /// Holds attachments of drafts that have no thread yet. Drafts are not persisted, so
     /// anything left here at launch is abandoned.
-    public static let draftDirectory = URL.appSupportDirectory.appending(
-        path: "Drafts",
-        directoryHint: .isDirectory)
+    public static var draftDirectory: URL {
+        URL.storageDirectory.appending(
+            path: "Drafts",
+            directoryHint: .isDirectory)
+    }
 
     /// Attachments share immutable content; removing a reference never removes the file.
     public func addFiles<T>(_ urls: T) where T: Swift.Collection, T.Element == URL {
@@ -178,11 +180,11 @@ public enum MessageStatus: Codable {
 /// Immutable, content-addressed resources shared by messages and media tools.
 /// Collection runs only at launch, before drafts and generation can hold unsaved references.
 public enum ResourceStore {
-#if DEBUG
-    public static let directory = URL.appSupportDirectory.appending(path: "Resources-Debug", directoryHint: .isDirectory)
-#else
-    public static let directory = URL.appSupportDirectory.appending(path: "Resources", directoryHint: .isDirectory)
-#endif
+    public static var directory: URL {
+        URL.storageDirectory.appending(
+            path: ModelContainer.isStoredInMemoryOnly ? "Resources-Debug" : "Resources",
+            directoryHint: .isDirectory)
+    }
     private static let lock = NSLock()
 
     public static func importFile(_ source: URL) throws -> URL {
