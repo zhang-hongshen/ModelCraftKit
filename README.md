@@ -70,4 +70,4 @@ func run() async throws {
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+See [LICENSE](LICENSE).
