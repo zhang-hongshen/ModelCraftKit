@@ -125,7 +125,7 @@ enum GenerationGroupError: LocalizedError {
 }
 
 extension GenerationGroup {
-    init(name: String, requests: [GenerationRequest]) throws {
+    public init(name: String, requests: [GenerationRequest]) throws {
         var items: [GenerationItem] = []
         for var request in requests {
             let count = request.versions ?? 1
@@ -193,7 +193,7 @@ extension Message {
     }
 
     @MainActor
-    func saveGenerationGroup(_ group: GenerationGroup) throws {
+    public func saveGenerationGroup(_ group: GenerationGroup) throws {
         let previous = generationGroupData
         generationGroupData = try JSONEncoder().encode(group)
         do {
@@ -308,7 +308,7 @@ extension Message {
 
     @MainActor
     @discardableResult
-    func enqueueGenerationItems(_ items: [GenerationItem]) -> [Task<Void, Never>] {
+    public func enqueueGenerationItems(_ items: [GenerationItem]) -> [Task<Void, Never>] {
         guard let directory = thread?.directory else { return [] }
         let batch = UUID()
         return items.map { item in

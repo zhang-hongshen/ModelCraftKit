@@ -7,11 +7,10 @@
 
 import Foundation
 import SwiftData
-import UserNotifications
 
 import MLXLMCommon
 
-/// Tools for ModelCraft settings, projects and conversation management.
+/// Tools for ModelCraft projects and conversation management.
 public enum ModelCraftTool {
 
     static func updateMemory(threadID: UUID, projectID: PersistentIdentifier? = nil) -> Tool<MemoryNoteInput, TaskToolOutput> {
@@ -230,7 +229,7 @@ public enum ModelCraftTool {
     }
 
     static var allTools: [any ToolProtocol] {
-        [readSettings, updateSettings, listProjects, createProject, updateProject,
+        [listProjects, createProject, updateProject,
          listThreads, readCurrentThread, readThread, createThread, updateThread, deleteThread, deleteThreadMessages]
     }
 
@@ -407,52 +406,6 @@ public enum ModelCraftTool {
         }
     }
 
-    /// Interface languages the app bundle is localized in.
-    private static let languages = Bundle.main.localizations.filter { $0 != "Base" }
-
-    static let readSettings = Tool<ReadSettingsInput, SettingsOutput>(
-        name: ToolNames.readSettings,
-        description: "Read ModelCraft's own settings: the appearance or theme (light, dark, or following the system), the interface language with the languages available, whether tools load when needed, whether scheduled-task notifications are on, and the permission mode for tool approval. This is read-only.",
-        parameters: []
-    ) { _ in
-        await MainActor.run { settingsOutput() }
-    }
-
-    static let updateSettings = Tool<UpdateSettingsInput, SettingsOutput>(
-        name: ToolNames.updateSettings,
-        description: "Change ModelCraft's own settings, as the Settings window does: the appearance or theme (light mode, dark mode, or following the system), the interface language, whether tools load when needed, and notifications when scheduled tasks finish. Changes apply at once in every window and persist. Omit settings that stay unchanged. The permission mode cannot be changed here; only the user chooses it in the thread composer. Returns all settings as they now are.",
-        parameters: [
-            .optional("appearance", type: .string, description: "`system` follows the macOS appearance; `light` or `dark` always uses that one.", extraProperties: ["enum": ["system", "light", "dark"]]),
-            .optional("language", type: .string, description: "The interface language, as a localization code from read_settings.", extraProperties: ["enum": languages]),
-            .optional("load_tools_when_needed", type: .bool, description: "`true` starts each thread with essential tools and loads the others through search_tools; `false` offers every tool on every request. Applies from the next request."),
-            .optional("notify_when_scheduled_tasks_finish", type: .bool, description: "`true` shows a macOS notification when a scheduled task's run completes or fails. Turning it on asks macOS for notification permission if the user has not answered yet."),
-        ]
-    ) { input in
-        try await MainActor.run {
-            let appearance = try input.appearance.map { value in
-                guard let appearance = Appearance(rawValue: value) else {
-                    throw ModelCraftToolError.invalidAppearance(value)
-                }
-                return appearance
-            }
-            if let language = input.language, !languages.contains(language) {
-                throw ModelCraftToolError.invalidLanguage(language)
-            }
-            let settings = UserSettings.shared
-            if let appearance { settings.appearance = appearance }
-            if let language = input.language { settings.language = language }
-            if let value = input.loadToolsWhenNeeded { settings.loadToolsWhenNeeded = value }
-            if let value = input.notifyWhenScheduledTasksFinish {
-                settings.notifyWhenScheduledTasksFinish = value
-            }
-        }
-        if input.notifyWhenScheduledTasksFinish == true {
-            _ = try? await UNUserNotificationCenter.current()
-                .requestAuthorization(options: [.alert, .sound])
-        }
-        return await MainActor.run { settingsOutput() }
-    }
-
     static let listProjects = Tool<ListProjectsInput, [ProjectOutput]>(
         name: ToolNames.listProjects,
         description: "List the user's ModelCraft projects, newest first, with their project_id, title, working folder, reference paths, and number of threads. This is read-only; use it to find project_id and working folders for search_projects, update_project, cross-project file tools, or execute_command.",
@@ -535,24 +488,6 @@ struct MemoryNoteInput: Codable {
 extension ModelCraftTool {
 
     @MainActor
-    private static func settingsOutput() -> SettingsOutput {
-        let settings = UserSettings.shared
-        let permissionMode = UserDefaults.modelCraft.string(forKey: UserDefaults.toolPermissionMode)
-            .flatMap(ToolPermissionMode.init(rawValue:)) ?? UserDefaultSettings.toolPermissionMode
-        return SettingsOutput(
-            appearance: settings.appearance.rawValue,
-            language: settings.language,
-            availableLanguages: languages.map { code in
-                LanguageOutput(
-                    code: code,
-                    name: Locale(identifier: code).localizedString(forLanguageCode: code) ?? code)
-            },
-            loadToolsWhenNeeded: settings.loadToolsWhenNeeded,
-            notifyWhenScheduledTasksFinish: settings.notifyWhenScheduledTasksFinish,
-            permissionMode: permissionMode.rawValue)
-    }
-
-    @MainActor
     public static func project(id: String) throws -> Project {
         guard let uuid = UUID(uuidString: id),
               let project = try ModelContainer.shared.mainContext.fetch(FetchDescriptor<Project>(
@@ -583,8 +518,6 @@ extension ModelCraftTool {
 
 enum ModelCraftToolError: LocalizedError {
     case invalidMemory(String)
-    case invalidAppearance(String)
-    case invalidLanguage(String)
     case projectNotFound(String)
     case threadNotFound(String)
     case threadExecuting
@@ -596,10 +529,6 @@ enum ModelCraftToolError: LocalizedError {
         switch self {
         case .invalidMemory(let message):
             message
-        case .invalidAppearance(let value):
-            "Unknown appearance `\(value)`. Use system, light, or dark."
-        case .invalidLanguage(let value):
-            "ModelCraft is not available in `\(value)`. Call read_settings for the available languages."
         case .projectNotFound(let id):
             "No project has the project_id \(id). Call list_projects for the current identifiers."
         case .threadNotFound(let id):
@@ -613,44 +542,6 @@ enum ModelCraftToolError: LocalizedError {
         case .emptyTitle:
             "The title is empty. Give a title with at least one visible character."
         }
-    }
-}
-
-struct ReadSettingsInput: Codable {
-}
-
-struct UpdateSettingsInput: Codable {
-    let appearance: String?
-    let language: String?
-    let loadToolsWhenNeeded: Bool?
-    let notifyWhenScheduledTasksFinish: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case appearance, language
-        case loadToolsWhenNeeded = "load_tools_when_needed"
-        case notifyWhenScheduledTasksFinish = "notify_when_scheduled_tasks_finish"
-    }
-}
-
-struct LanguageOutput: Codable {
-    let code: String
-    let name: String
-}
-
-struct SettingsOutput: Codable {
-    let appearance: String
-    let language: String
-    let availableLanguages: [LanguageOutput]
-    let loadToolsWhenNeeded: Bool
-    let notifyWhenScheduledTasksFinish: Bool
-    let permissionMode: String
-
-    enum CodingKeys: String, CodingKey {
-        case appearance, language
-        case availableLanguages = "available_languages"
-        case loadToolsWhenNeeded = "load_tools_when_needed"
-        case notifyWhenScheduledTasksFinish = "notify_when_scheduled_tasks_finish"
-        case permissionMode = "permission_mode"
     }
 }
 

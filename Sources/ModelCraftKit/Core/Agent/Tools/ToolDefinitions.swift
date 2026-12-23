@@ -6,34 +6,171 @@
 //
 
 import Foundation
+import SwiftData
 import Synchronization
 import MLXLMCommon
 import Tokenizers
 
-public enum ToolDefinition {
+public struct HostToolContext: Sendable {
+    public let projectID: PersistentIdentifier?
+    public let threadID: UUID
+    public let toolMessageID: PersistentIdentifier
+    public let modelID: String
+}
 
-    struct HostTool: Sendable {
-        let schema: ToolSpec
-        let execute: @Sendable (ToolCall) async throws -> String
-        let isReadOnly: Bool
-        let activity: ToolCallActivity
-        let icon: String
-        let running: LocalizedStringResource
-        let completed: LocalizedStringResource
-        let failed: LocalizedStringResource
+public struct HostTool: Sendable {
+    public let name: String
+    let schema: @Sendable () -> ToolSpec?
+    let execute: @Sendable (ToolCall, HostToolContext) async throws -> (text: String, isError: Bool)
+    let isReadOnly: Bool
+    let requiresUserApproval: Bool
+    let requiresFreshApproval: Bool
+    let approvalDetail: (@Sendable (ToolCall) -> String?)?
+    let activity: ToolCallActivity
+    let activityKey: (@Sendable (ToolCall, String) -> String)?
+    let icon: String
+    let running: LocalizedStringResource
+    let completed: LocalizedStringResource
+    let failed: LocalizedStringResource
+
+    public init<Input, Output>(
+        _ tool: Tool<Input, Output>,
+        isReadOnly: Bool,
+        requiresUserApproval: Bool = false,
+        requiresFreshApproval: Bool = false,
+        approvalDetail: (@Sendable (ToolCall) -> String?)? = nil,
+        activity: ToolCallActivity,
+        activityKey: (@Sendable (ToolCall, String) -> String)? = nil,
+        icon: String,
+        running: LocalizedStringResource,
+        completed: LocalizedStringResource,
+        failed: LocalizedStringResource
+    ) {
+        let schema = tool.schema
+        self.name = tool.name
+        self.schema = { schema }
+        self.execute = { call, _ in
+            (try await call.execute(with: tool).toolResult, false)
+        }
+        self.isReadOnly = isReadOnly
+        self.requiresUserApproval = requiresUserApproval
+        self.requiresFreshApproval = requiresFreshApproval
+        self.approvalDetail = approvalDetail
+        self.activity = activity
+        self.activityKey = activityKey
+        self.icon = icon
+        self.running = running
+        self.completed = completed
+        self.failed = failed
     }
+
+    public init(
+        name: String,
+        schema: @escaping @Sendable () -> ToolSpec?,
+        isReadOnly: Bool,
+        requiresUserApproval: Bool = false,
+        requiresFreshApproval: Bool = false,
+        approvalDetail: (@Sendable (ToolCall) -> String?)? = nil,
+        activity: ToolCallActivity,
+        activityKey: (@Sendable (ToolCall, String) -> String)? = nil,
+        icon: String,
+        running: LocalizedStringResource,
+        completed: LocalizedStringResource,
+        failed: LocalizedStringResource,
+        execute: @escaping @Sendable (ToolCall, HostToolContext) async throws -> (text: String, isError: Bool)
+    ) {
+        self.name = name
+        self.schema = schema
+        self.execute = execute
+        self.isReadOnly = isReadOnly
+        self.requiresUserApproval = requiresUserApproval
+        self.requiresFreshApproval = requiresFreshApproval
+        self.approvalDetail = approvalDetail
+        self.activity = activity
+        self.activityKey = activityKey
+        self.icon = icon
+        self.running = running
+        self.completed = completed
+        self.failed = failed
+    }
+}
+
+public enum ToolDefinition {
 
     private static let hostTools = Mutex<[String: HostTool]>([:])
 
-    public static func register<Input, Output>(_ tool: Tool<Input, Output>, isReadOnly: Bool,
-                                               activity: ToolCallActivity, icon: String,
-                                               running: LocalizedStringResource, completed: LocalizedStringResource,
-                                               failed: LocalizedStringResource) {
-        let entry = HostTool(schema: tool.schema, execute: { call in
-            try await call.execute(with: tool).toolResult
-        }, isReadOnly: isReadOnly, activity: activity, icon: icon, running: running,
-           completed: completed, failed: failed)
-        hostTools.withLock { $0[tool.name] = entry }
+    public static func register(_ tool: HostTool) {
+        hostTools.withLock { $0[tool.name] = tool }
+    }
+
+    public static func register(_ toolGroups: [HostTool]...) {
+        hostTools.withLock { tools in
+            for group in toolGroups {
+                for tool in group {
+                    tools[tool.name] = tool
+                }
+            }
+        }
+    }
+
+    public static func register<Input, Output>(
+        _ tool: Tool<Input, Output>,
+        isReadOnly: Bool,
+        requiresUserApproval: Bool = false,
+        requiresFreshApproval: Bool = false,
+        approvalDetail: (@Sendable (ToolCall) -> String?)? = nil,
+        activity: ToolCallActivity,
+        activityKey: (@Sendable (ToolCall, String) -> String)? = nil,
+        icon: String,
+        running: LocalizedStringResource,
+        completed: LocalizedStringResource,
+        failed: LocalizedStringResource
+    ) {
+        register(HostTool(
+            tool,
+            isReadOnly: isReadOnly,
+            requiresUserApproval: requiresUserApproval,
+            requiresFreshApproval: requiresFreshApproval,
+            approvalDetail: approvalDetail,
+            activity: activity,
+            activityKey: activityKey,
+            icon: icon,
+            running: running,
+            completed: completed,
+            failed: failed
+        ))
+    }
+
+    public static func register(
+        name: String,
+        schema: @escaping @Sendable () -> ToolSpec?,
+        isReadOnly: Bool,
+        requiresUserApproval: Bool = false,
+        requiresFreshApproval: Bool = false,
+        approvalDetail: (@Sendable (ToolCall) -> String?)? = nil,
+        activity: ToolCallActivity,
+        activityKey: (@Sendable (ToolCall, String) -> String)? = nil,
+        icon: String,
+        running: LocalizedStringResource,
+        completed: LocalizedStringResource,
+        failed: LocalizedStringResource,
+        execute: @escaping @Sendable (ToolCall, HostToolContext) async throws -> (text: String, isError: Bool)
+    ) {
+        register(HostTool(
+            name: name,
+            schema: schema,
+            isReadOnly: isReadOnly,
+            requiresUserApproval: requiresUserApproval,
+            requiresFreshApproval: requiresFreshApproval,
+            approvalDetail: approvalDetail,
+            activity: activity,
+            activityKey: activityKey,
+            icon: icon,
+            running: running,
+            completed: completed,
+            failed: failed,
+            execute: execute
+        ))
     }
 
     static func hostTool(named name: String) -> HostTool? {
@@ -72,10 +209,9 @@ public enum ToolDefinition {
             VideoTool.allTools,
             AudioTool.allTools,
             SearchTool.allTools,
-            ScheduleTool.allTools,
             ModelCraftTool.allTools,
-        ].flatMap { $0 }.map(\.schema) + GenerationGroupTool.schemas
-            + hostTools.withLock { tools in tools.sorted { $0.key < $1.key }.map { $0.value.schema } }
+        ].flatMap { $0 }.map(\.schema)
+            + hostTools.withLock { tools in tools.sorted { $0.key < $1.key }.compactMap { $0.value.schema() } }
     }
 
     /// When tools load on demand, a thread starts with the core tools, the installed connectors'

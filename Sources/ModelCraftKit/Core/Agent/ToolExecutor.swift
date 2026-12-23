@@ -71,10 +71,6 @@ enum ToolExecutor {
                     url: url
                 )))
                 message.content = result.toolResult
-            case ToolNames.generateMediaGroup:
-                let result = try await toolCall.execute(with: GenerationGroupTool.tool(for: toolMessageID))
-                reply(result.toolResult)
-                toolCallResult.isError = result.items.allSatisfy { $0.status == GenerationItem.Status.failed.rawValue }
             case ToolNames.textToImage:
                 let result = try await toolCall.execute(with: ImageTool.textToImage)
                 toolCallResult.content.append(
@@ -159,19 +155,6 @@ enum ToolExecutor {
                 reply(try await toolCall.execute(with: AppTool.runAppleScript).toolResult)
             case ToolNames.executeCommand:
                 reply(try await toolCall.execute(with: CommandTool.executeCommand).toolResult)
-            case ToolNames.createSchedule:
-                reply(try await toolCall.execute(with: ScheduleTool.createSchedule(
-                    projectID: projectID, modelID: modelID)).toolResult)
-            case ToolNames.listSchedules:
-                reply(try await toolCall.execute(with: ScheduleTool.listSchedules).toolResult)
-            case ToolNames.updateSchedule:
-                reply(try await toolCall.execute(with: ScheduleTool.updateSchedule).toolResult)
-            case ToolNames.deleteSchedule:
-                reply(try await toolCall.execute(with: ScheduleTool.deleteSchedule).toolResult)
-            case ToolNames.listWorkdays:
-                reply(try await toolCall.execute(with: ScheduleTool.listWorkdays).toolResult)
-            case ToolNames.setWorkday:
-                reply(try await toolCall.execute(with: ScheduleTool.setWorkday).toolResult)
             case ToolNames.listThreads:
                 reply(try await toolCall.execute(with: ModelCraftTool.listThreads).toolResult)
             case ToolNames.readCurrentThread:
@@ -189,10 +172,6 @@ enum ToolExecutor {
                 reply(try await toolCall.execute(with: ModelCraftTool.deleteThread).toolResult)
             case ToolNames.deleteThreadMessages:
                 reply(try await toolCall.execute(with: ModelCraftTool.deleteThreadMessages).toolResult)
-            case ToolNames.readSettings:
-                reply(try await toolCall.execute(with: ModelCraftTool.readSettings).toolResult)
-            case ToolNames.updateSettings:
-                reply(try await toolCall.execute(with: ModelCraftTool.updateSettings).toolResult)
             case ToolNames.listProjects:
                 reply(try await toolCall.execute(with: ModelCraftTool.listProjects).toolResult)
             case ToolNames.createProject:
@@ -201,7 +180,14 @@ enum ToolExecutor {
                 reply(try await toolCall.execute(with: ModelCraftTool.updateProject).toolResult)
             default:
                 if let tool = ToolDefinition.hostTool(named: toolCall.function.name) {
-                    reply(try await tool.execute(toolCall))
+                    let context = HostToolContext(
+                        projectID: projectID,
+                        threadID: threadID,
+                        toolMessageID: toolMessageID,
+                        modelID: modelID)
+                    let result = try await tool.execute(toolCall, context)
+                    reply(result.text)
+                    toolCallResult.isError = result.isError
                 } else if let connector = Connector(toolName: toolCall.function.name) {
                     (toolCallResult, message) = try await ConnectorTool.call(toolCall, connector: connector)
                 } else {

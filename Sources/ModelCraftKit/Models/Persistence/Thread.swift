@@ -268,7 +268,7 @@ enum ThreadContentBuilder {
                 continue
             }
 
-            if [ToolNames.textToImage, ToolNames.generateMediaGroup].contains(toolCall.function.name) {
+            if toolCall.function.name == ToolNames.textToImage || message.generationGroupData != nil {
                 flushToolCalls()
                 items.append(.message(message))
             } else {

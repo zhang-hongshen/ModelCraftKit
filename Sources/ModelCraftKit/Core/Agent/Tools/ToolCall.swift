@@ -44,7 +44,6 @@ public struct ToolNames {
     public static let updateProjectMemory = "update_project_memory"
 
     // MARK: Image Tool
-    public static let generateMediaGroup = "generate_media_group"
     public static let textToImage = "text_to_image"
 
     // MARK: Video Tool
@@ -82,14 +81,6 @@ public struct ToolNames {
     public static let createMailDraft = "create_mail_draft"
     public static let runAppleScript = "run_applescript"
 
-    // MARK: Schedule Tool
-    public static let createSchedule = "create_schedule"
-    public static let listSchedules = "list_schedules"
-    public static let updateSchedule = "update_schedule"
-    public static let deleteSchedule = "delete_schedule"
-    public static let listWorkdays = "list_workdays"
-    public static let setWorkday = "set_workday"
-
     // MARK: ModelCraft Tool
     public static let listThreads = "list_thread"
     public static let readCurrentThread = "read_current_thread"
@@ -99,8 +90,6 @@ public struct ToolNames {
     public static let deleteThread = "delete_thread"
     public static let deleteThreadMessages = "delete_thread_messages"
 
-    public static let readSettings = "read_settings"
-    public static let updateSettings = "update_settings"
     public static let listProjects = "list_projects"
     public static let createProject = "create_project"
     public static let updateProject = "update_project"
@@ -298,7 +287,8 @@ extension ToolCall {
     
     
     public var requiresUserApproval: Bool {
-        switch function.name {
+        if let tool = ToolDefinition.hostTool(named: function.name) { return tool.requiresUserApproval }
+        return switch function.name {
         case ToolNames.applyPatch,
              ToolNames.moveFile,
              ToolNames.appClick,
@@ -314,11 +304,7 @@ extension ToolCall {
              ToolNames.updateReminder,
              ToolNames.createMailDraft,
              ToolNames.runAppleScript,
-             ToolNames.createSchedule,
-             ToolNames.updateSchedule,
-             ToolNames.deleteSchedule,
-             ToolNames.deleteThread, ToolNames.deleteThreadMessages,
-             ToolNames.setWorkday:
+             ToolNames.deleteThread, ToolNames.deleteThreadMessages:
             true
         case ToolNames.executeCommand:
             !isReadOnlyCommand
@@ -336,9 +322,9 @@ extension ToolCall {
             return ["list", "read"].contains(function.arguments["action"]?.stringValue ?? "")
         case ToolNames.updateMemory, ToolNames.updateProjectMemory:
             return function.arguments["action"]?.stringValue == "list"
-        case ToolNames.generateMediaGroup, ToolNames.textToImage, ToolNames.textToVideo, ToolNames.textToAudio,
+        case ToolNames.textToImage, ToolNames.textToVideo, ToolNames.textToAudio,
              ToolNames.createThread, ToolNames.updateThread,
-             ToolNames.updateSettings, ToolNames.createProject, ToolNames.updateProject:
+             ToolNames.createProject, ToolNames.updateProject:
             return false
         default:
             return !requiresUserApproval
@@ -347,8 +333,9 @@ extension ToolCall {
 
     /// A remembered approval must not suppress confirmation for these actions.
     public var requiresFreshApproval: Bool {
+        if let tool = ToolDefinition.hostTool(named: function.name) { return tool.requiresFreshApproval }
         switch function.name {
-        case ToolNames.executeCommand, ToolNames.runAppleScript, ToolNames.deleteSchedule,
+        case ToolNames.executeCommand, ToolNames.runAppleScript,
              ToolNames.deleteThread, ToolNames.deleteThreadMessages:
             return true
         case ToolNames.applyPatch:
@@ -380,6 +367,7 @@ extension ToolCall {
     }
 
     private var approvalDetail: String? {
+        if let tool = ToolDefinition.hostTool(named: function.name) { return tool.approvalDetail?(self) }
         switch function.name {
         case ToolNames.applyPatch:
             return patchFileChanges.map { change in
@@ -418,21 +406,11 @@ extension ToolCall {
             return String(localized: "To: \(recipients)\nSubject: \(subject)")
         case ToolNames.runAppleScript:
             return function.arguments["script"]?.stringValue
-        case ToolNames.createSchedule:
-            let name = function.arguments["name"]?.stringValue ?? ""
-            let prompt = function.arguments["prompt"]?.stringValue ?? ""
-            return "\(name)\n\(prompt)"
-        case ToolNames.updateSchedule, ToolNames.deleteSchedule:
-            return function.arguments["schedule_id"]?.stringValue
         case ToolNames.deleteThread, ToolNames.deleteThreadMessages:
             let threadID = function.arguments["thread_id"]?.stringValue ?? ""
             let messageID = function.arguments["message_id"]?.stringValue
             return messageID.map { String(localized: "Chat: \(threadID)\nDelete from user message \($0) through the end.") }
                 ?? String(localized: "Chat: \(threadID)\nDelete all messages, originating tasks and the thread folder.")
-        case ToolNames.setWorkday:
-            let date = function.arguments["date"]?.stringValue ?? ""
-            let kind = function.arguments["kind"]?.stringValue ?? ""
-            return "\(date): \(kind)"
         default:
             guard Connector(toolName: function.name) != nil else { return nil }
             let encoder = JSONEncoder()
@@ -629,8 +607,6 @@ extension ToolCall {
         case ToolNames.appZoom:
             let app = arguments["app"]?.stringValue ?? String(localized: "the screen")
             return nativeDescription(status, running: "Zooming into \(app)", completed: "Zoomed into \(app)", failed: "Zooming into \(app) failed")
-        case ToolNames.generateMediaGroup:
-            return nativeDescription(status, running: "Generating a media group", completed: "Generated a media group", failed: "Media group failed")
         case ToolNames.textToImage:
             switch status {
             case .running:
@@ -722,18 +698,6 @@ extension ToolCall {
             return nativeDescription(status, running: "Creating Mail draft", completed: "Created Mail draft", failed: "Mail draft creation failed")
         case ToolNames.runAppleScript:
             return nativeDescription(status, running: "Running AppleScript", completed: "Ran AppleScript", failed: "AppleScript failed")
-        case ToolNames.createSchedule:
-            return nativeDescription(status, running: "Scheduling a task", completed: "Scheduled a task", failed: "Scheduling failed")
-        case ToolNames.listSchedules:
-            return nativeDescription(status, running: "Reading scheduled tasks", completed: "Read scheduled tasks", failed: "Reading scheduled tasks failed")
-        case ToolNames.updateSchedule:
-            return nativeDescription(status, running: "Updating a scheduled task", completed: "Updated a scheduled task", failed: "Scheduled task update failed")
-        case ToolNames.deleteSchedule:
-            return nativeDescription(status, running: "Deleting a scheduled task", completed: "Deleted a scheduled task", failed: "Scheduled task deletion failed")
-        case ToolNames.listWorkdays:
-            return nativeDescription(status, running: "Checking workdays", completed: "Checked workdays", failed: "Workday check failed")
-        case ToolNames.setWorkday:
-            return nativeDescription(status, running: "Updating workdays", completed: "Updated workdays", failed: "Workday update failed")
         case ToolNames.listThreads:
             return nativeDescription(status, running: "Reading chats", completed: "Read chats", failed: "Chat operation failed")
         case ToolNames.readCurrentThread, ToolNames.readThread, ToolNames.searchProjectHistory:
@@ -746,10 +710,6 @@ extension ToolCall {
             return nativeDescription(status, running: "Deleting a chat", completed: "Deleted a chat", failed: "Chat operation failed")
         case ToolNames.deleteThreadMessages:
             return nativeDescription(status, running: "Deleting chat messages", completed: "Deleted chat messages", failed: "Chat operation failed")
-        case ToolNames.readSettings:
-            return nativeDescription(status, running: "Reading settings", completed: "Read settings", failed: "Reading settings failed")
-        case ToolNames.updateSettings:
-            return nativeDescription(status, running: "Changing settings", completed: "Changed settings", failed: "Settings change failed")
         case ToolNames.listProjects:
             return nativeDescription(status, running: "Reading projects", completed: "Read projects", failed: "Reading projects failed")
         case ToolNames.createProject:
@@ -796,7 +756,6 @@ extension ToolCall {
         case ToolNames.searchMap: "map"
         case ToolNames.searchProjects, ToolNames.searchProject, ToolNames.searchRelevantDocuments: "magnifyingglass"
         case ToolNames.webFetch: "network"
-        case ToolNames.generateMediaGroup: "photo.on.rectangle.angled"
         case ToolNames.textToImage: "photo"
         case ToolNames.textToVideo: "video"
         case ToolNames.textToAudio: "waveform"
@@ -822,10 +781,6 @@ extension ToolCall {
         case ToolNames.searchMail, ToolNames.readMail,
              ToolNames.createMailDraft: "envelope"
         case ToolNames.runAppleScript: "applescript"
-        case ToolNames.createSchedule, ToolNames.listSchedules,
-             ToolNames.updateSchedule, ToolNames.deleteSchedule: "clock.arrow.circlepath"
-        case ToolNames.listWorkdays, ToolNames.setWorkday: "calendar.badge.clock"
-        case ToolNames.readSettings, ToolNames.updateSettings: "gearshape"
         case ToolNames.listThreads, ToolNames.readCurrentThread, ToolNames.readThread, ToolNames.searchProjectHistory, ToolNames.createThread,
              ToolNames.updateThread, ToolNames.deleteThread,
              ToolNames.deleteThreadMessages: "bubble.left.and.bubble.right"
@@ -840,7 +795,9 @@ extension ToolCall {
     /// a file for file work, an app for app use, and the call itself otherwise.
     public func activities(id: String) -> [(ToolCallActivity, String)] {
         let name = function.name
-        if let tool = ToolDefinition.hostTool(named: name) { return [(tool.activity, id)] }
+        if let tool = ToolDefinition.hostTool(named: name) {
+            return [(tool.activity, tool.activityKey?(self, id) ?? id)]
+        }
         switch name {
         case ToolNames.applyPatch:
             return patchFileChanges.map { change in
@@ -887,16 +844,10 @@ extension ToolCall {
             return [(.useApp, "Reminders")]
         case ToolNames.searchMail, ToolNames.readMail, ToolNames.createMailDraft:
             return [(.useApp, "Mail")]
-        case ToolNames.listSchedules, ToolNames.listWorkdays:
-            return [(.checkSchedule, id)]
-        case ToolNames.createSchedule, ToolNames.updateSchedule,
-             ToolNames.deleteSchedule, ToolNames.setWorkday:
-            return [(.changeSchedule, function.arguments["schedule_id"]?.stringValue ?? id)]
-        case ToolNames.listThreads, ToolNames.readCurrentThread, ToolNames.readThread, ToolNames.readSettings, ToolNames.listProjects:
+        case ToolNames.listThreads, ToolNames.readCurrentThread, ToolNames.readThread, ToolNames.listProjects:
             return [(.checkModelCraft, id)]
         case ToolNames.createThread, ToolNames.updateThread,
              ToolNames.deleteThread, ToolNames.deleteThreadMessages,
-             ToolNames.updateSettings,
              ToolNames.createProject, ToolNames.updateProject:
             return [(.changeModelCraft, id)]
         default:

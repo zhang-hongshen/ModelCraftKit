@@ -38,12 +38,13 @@ public enum AgentMemory {
         ticket: Ticket? = nil,
         additionalWorkingDirectories: [URL] = []
     ) throws -> [MLXLMCommon.Chat.Message] {
-        LMService.shared.protocolMessages(
-            [try system(
-                thread: thread,
-                ticket: ticket,
-                additionalWorkingDirectories: additionalWorkingDirectories)]
-            + context(thread: thread, ticket: ticket))
+        let systemMessage = try system(
+            thread: thread,
+            ticket: ticket,
+            additionalWorkingDirectories: additionalWorkingDirectories)
+        let messages = (systemMessage.content.isEmpty ? [] : [systemMessage])
+            + context(thread: thread, ticket: ticket)
+        return LMService.shared.protocolMessages(messages)
     }
 
     /// The first task in a thread starts with its existing conversation, including imports.
