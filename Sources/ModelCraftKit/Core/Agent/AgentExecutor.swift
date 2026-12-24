@@ -685,7 +685,7 @@ public struct ToolAuthorizationContext: Codable {
                 activeProjectScopes: activeProjectScopes,
                 commandWorkingDirectory: commandWorkingDirectory)
         default:
-            if Connector(toolName: toolCall.function.name) != nil {
+            if MCPTool.server(forToolName: toolCall.function.name) != nil {
                 return approvedToolSignatures.contains(signature)
             }
             return true
@@ -745,6 +745,9 @@ public struct ToolAuthorizationContext: Codable {
             }
             return applicationIDs.contains(app.lowercased())
         default:
+            if toolCall.requiresFreshApproval {
+                return false
+            }
             return approvedToolSignatures.contains(signature)
         }
     }
@@ -829,7 +832,7 @@ public struct ToolAuthorizationContext: Codable {
 }
 
 /// How much the agent may do without asking, chosen in the composer.
-public enum ToolPermissionMode: String, CaseIterable, Identifiable {
+public enum ToolPermissionMode: String, CaseIterable, Identifiable, Sendable {
     case ask
     case auto
     case fullAccess

@@ -10,7 +10,6 @@
 //  ModelCraft
 //
 
-import Foundation
 import AVFoundation
 import CoreVideo
 import Foundation
@@ -30,7 +29,12 @@ enum LTXVideoIOError: Error, LocalizedError {
 
 enum LTXVideoIO {
     @discardableResult
-    static func saveVideo(frames: MLXArray, fps: Int = 24, outputPath: URL) async throws -> Double {
+    static func saveVideo(
+        frames: MLXArray,
+        fps: Int = 24,
+        outputPath: URL,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Double {
         try Task.checkCancellation()
         let fileManager = FileManager.default
         try fileManager.createDirectory(
@@ -97,7 +101,7 @@ enum LTXVideoIO {
             try Task.checkCancellation()
             while !input.isReadyForMoreMediaData {
                 try Task.checkCancellation()
-                Foundation.Thread.sleep(forTimeInterval: 0.001)
+                try await Task.sleep(for: .milliseconds(1))
             }
 
             let frame = MLX.clip(
@@ -150,16 +154,12 @@ enum LTXVideoIO {
         }
 
         input.markAsFinished()
-        try await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                writer.finishWriting {
-                    continuation.resume()
-                }
+        await withCheckedContinuation { continuation in
+            writer.finishWriting {
+                continuation.resume()
             }
-            try Task.checkCancellation()
-        } onCancel: {
-            writer.cancelWriting()
         }
+        try Task.checkCancellation()
 
         if let finishError = writer.error {
             throw LTXVideoIOError.videoWriterFailed(finishError.localizedDescription)

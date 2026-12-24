@@ -37,7 +37,7 @@ public enum AgentMemory {
         thread: Thread,
         ticket: Ticket? = nil,
         additionalWorkingDirectories: [URL] = []
-    ) throws -> [MLXLMCommon.Chat.Message] {
+    ) throws -> sending [MLXLMCommon.Chat.Message] {
         let systemMessage = try system(
             thread: thread,
             ticket: ticket,

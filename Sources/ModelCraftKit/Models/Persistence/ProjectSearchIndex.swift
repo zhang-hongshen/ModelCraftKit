@@ -16,14 +16,14 @@ import NaturalLanguage
 import PDFKit
 import SQLite3
 
-public enum ProjectSearchPurpose: String, Codable {
+public enum ProjectSearchPurpose: String, Codable, Sendable {
     case automatic
     case understand
     case locate
     case edit
 }
 
-public struct ProjectSearchResult: Codable {
+public struct ProjectSearchResult: Codable, Sendable {
     public let path: String
     public let source: String
     public let kind: String

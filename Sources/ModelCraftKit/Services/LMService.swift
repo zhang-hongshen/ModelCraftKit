@@ -20,14 +20,16 @@ import Tokenizers
 
 /// A service class that manages machine learning models for text and vision-language tasks.
 /// This class handles model loading, caching, and text generation using various LLM and VLM models.
-public final class LMService {
+// Mutable state (promptCache, inferenceCount) is NSLock-protected; modelCache uses thread-safe NSCache.
+public final class LMService: @unchecked Sendable {
     
     public static let shared = LMService()
 
     private let deepSeekFlashEvaluator = DeepSeekFlashEvaluator()
 
     /// The KV cache the last text-only request left, with the prompt tokens it starts with.
-    private struct PromptCache {
+    /// Transferred exclusively via `promptCacheLock` and only returned after generation finishes.
+    private struct PromptCache: @unchecked Sendable {
         let modelID: String
         let tokenIDs: [Int]
         let cache: [KVCache]
@@ -113,7 +115,7 @@ public final class LMService {
 
     public func tokenCount(
         model: LocalModel,
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec] = []
     ) async throws -> Int {
         if isDeepSeekFlash(model) {
@@ -162,7 +164,7 @@ public final class LMService {
 
     public func prepare(
         model: LocalModel,
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec]
     ) async throws -> PreparedInput {
         beginInference()
@@ -253,17 +255,18 @@ public final class LMService {
                 toolCallPolicy: parameters.toolCallPolicy)
             // The cache holds the prompt followed by the reply; the reply is not kept as reusable
             // because the next prompt renders it again from the persisted message.
+            let reusableCache = PromptCache(
+                modelID: modelID, tokenIDs: tokenIDs, cache: cache)
             Task {
                 await task.value
-                self.returnPromptCache(PromptCache(
-                    modelID: modelID, tokenIDs: tokenIDs, cache: cache))
+                self.returnPromptCache(reusableCache)
             }
             return stream
         }
     }
 
-    private func trackInference<S: AsyncSequence>(_ stream: S) -> AsyncThrowingStream<Generation, Error>
-    where S.Element == Generation {
+    private func trackInference<S: AsyncSequence & Sendable>(_ stream: S) -> AsyncThrowingStream<Generation, Error>
+    where S.Element == Generation, S.AsyncIterator: SendableMetatype {
         AsyncThrowingStream { continuation in
             let task = Task {
                 defer { endInference() }
@@ -290,7 +293,7 @@ public final class LMService {
     /// - Throws: Errors that might occur during generation
     public func generate(
         model: LocalModel,
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec] = [],
         maxTokens: Int? = nil
     ) async throws -> String {
@@ -320,25 +323,10 @@ public final class LMService {
     /// rejects the prompt (context size, language, guardrails), `model` generates it.
     public func generateAuxiliary(
         model: LocalModel,
-        messages: [Message]
+        messages: [Message],
+        isolation: isolated (any Actor)? = #isolation
     ) async throws -> String {
 #if canImport(FoundationModels)
-        if #available(macOS 26.0, *), SystemLanguageModel.default.isAvailable {
-            do {
-                return try await generateOnDevice(messages: messages)
-            } catch {
-                try Task.checkCancellation()
-            }
-        }
-#endif
-        return try await generate(
-            model: model,
-            messages: protocolMessages(messages))
-    }
-
-#if canImport(FoundationModels)
-    @available(macOS 26.0, *)
-    private func generateOnDevice(messages: [Message]) async throws -> String {
         let instructions = messages
             .filter { $0.role == .system }
             .map(\.content)
@@ -347,6 +335,25 @@ public final class LMService {
             .filter { $0.role != .system }
             .map(\.content)
             .joined(separator: "\n\n")
+#endif
+        let chatMessages = protocolMessages(messages)
+#if canImport(FoundationModels)
+        if #available(macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            do {
+                return try await generateOnDevice(instructions: instructions, prompt: prompt)
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+#endif
+        return try await generate(
+            model: model,
+            messages: chatMessages)
+    }
+
+#if canImport(FoundationModels)
+    @available(macOS 26.0, *)
+    private func generateOnDevice(instructions: String, prompt: String) async throws -> String {
         let session = LanguageModelSession(instructions: instructions)
         let response = try await session.respond(
             to: prompt,
@@ -362,10 +369,36 @@ public final class LMService {
 
 extension LMService {
 
-    public func protocolMessages(_ messages: [Message]) -> [MLXLMCommon.Chat.Message] {
+    public func protocolMessages(_ messages: [Message]) -> sending [MLXLMCommon.Chat.Message] {
         var protocolMessages: [MLXLMCommon.Chat.Message] = []
         for message in messages {
-            append(message, to: &protocolMessages)
+            guard !message.isStandaloneGenerationGroup else { continue }
+            let role = chatRole(for: message.role)
+            let content = message.content
+            let files = message.files
+            let toolCall = message.toolCall
+            var imageDatas: [Data] = []
+            var resourceLinks: [(url: URL, mimeType: String?)] = []
+            for block in message.toolCallResult?.content ?? [] {
+                switch block {
+                case .image(let image):
+                    if let data = Data(base64Encoded: image.data) {
+                        imageDatas.append(data)
+                    }
+                case .resourceLink(let link):
+                    resourceLinks.append((link.url, link.mimeType))
+                default:
+                    break
+                }
+            }
+            append(
+                role: role,
+                content: content,
+                files: files,
+                toolCall: toolCall,
+                imageDatas: imageDatas,
+                resourceLinks: resourceLinks,
+                to: &protocolMessages)
         }
         return protocolMessages
     }
@@ -376,8 +409,42 @@ extension LMService {
     /// in the tool result are attached to the tool message so the model can see them.
     public func append(_ message: Message, to messages: inout [MLXLMCommon.Chat.Message]) {
         guard !message.isStandaloneGenerationGroup else { return }
-        guard message.role == .tool, let toolCall = message.toolCall else {
-            messages.append(toMessage(message))
+        let role = chatRole(for: message.role)
+        var imageDatas: [Data] = []
+        var resourceLinks: [(url: URL, mimeType: String?)] = []
+        for block in message.toolCallResult?.content ?? [] {
+            switch block {
+            case .image(let image):
+                if let data = Data(base64Encoded: image.data) {
+                    imageDatas.append(data)
+                }
+            case .resourceLink(let link):
+                resourceLinks.append((link.url, link.mimeType))
+            default:
+                break
+            }
+        }
+        append(
+            role: role,
+            content: message.content,
+            files: message.files,
+            toolCall: message.toolCall,
+            imageDatas: imageDatas,
+            resourceLinks: resourceLinks,
+            to: &messages)
+    }
+
+    private func append(
+        role: MLXLMCommon.Chat.Message.Role,
+        content: String,
+        files: [URL],
+        toolCall: ToolCall?,
+        imageDatas: [Data],
+        resourceLinks: [(url: URL, mimeType: String?)],
+        to messages: inout [MLXLMCommon.Chat.Message]
+    ) {
+        guard role == .tool, let toolCall else {
+            messages.append(makeChatMessage(role: role, content: content, files: files))
             return
         }
         if let last = messages.last, last.role == .assistant, last.tool == nil {
@@ -386,42 +453,48 @@ extension LMService {
             messages.append(.assistant("", toolCalls: [toolCall]))
         }
         var toolMessage = MLXLMCommon.Chat.Message.tool(
-            message.content, id: toolCall.id, name: toolCall.function.name)
-        for block in message.toolCallResult?.content ?? [] {
-            switch block {
-            case .image(let image):
-                if let data = Data(base64Encoded: image.data),
-                   let ciImage = CIImage(data: data) {
-                    toolMessage.images.append(.ciImage(ciImage))
-                }
-            case .resourceLink(let link):
-                guard let type = link.mimeType.flatMap({ UTType(mimeType: $0) }) else { continue }
-                if type.conforms(to: .image) {
-                    toolMessage.images.append(.url(link.url))
-                } else if type.conforms(to: .movie) {
-                    toolMessage.videos.append(.url(link.url))
-                }
-            default:
-                break
+            content, id: toolCall.id, name: toolCall.function.name)
+        for data in imageDatas {
+            if let ciImage = CIImage(data: data) {
+                toolMessage.images.append(.ciImage(ciImage))
+            }
+        }
+        for link in resourceLinks {
+            guard let type = link.mimeType.flatMap({ UTType(mimeType: $0) }) else { continue }
+            if type.conforms(to: .image) {
+                toolMessage.images.append(.url(link.url))
+            } else if type.conforms(to: .movie) {
+                toolMessage.videos.append(.url(link.url))
             }
         }
         messages.append(toolMessage)
     }
 
-    public func toMessage(_ message: Message) -> MLXLMCommon.Chat.Message {
-        let role: MLXLMCommon.Chat.Message.Role =
-            switch message.role {
-            case .assistant: .assistant
-            case .user: .user
-            case .system: .system
-            case .tool: .tool
-            }
+    public func toMessage(_ message: Message) -> sending MLXLMCommon.Chat.Message {
+        makeChatMessage(
+            role: chatRole(for: message.role),
+            content: message.content,
+            files: message.files)
+    }
 
+    private func chatRole(for role: MessageRole) -> MLXLMCommon.Chat.Message.Role {
+        switch role {
+        case .assistant: .assistant
+        case .user: .user
+        case .system: .system
+        case .tool: .tool
+        }
+    }
+
+    private func makeChatMessage(
+        role: MLXLMCommon.Chat.Message.Role,
+        content: String,
+        files: [URL]
+    ) -> sending MLXLMCommon.Chat.Message {
         // Process any attached media for VLM models
-        
         var images: [UserInput.Image] = []
         var videos: [UserInput.Video] = []
-        for url in message.files {
+        for url in files {
             if let type = UTType(filenameExtension: url.pathExtension),
                 type.conforms(to: .image) {
                 images.append(.url(url))
@@ -430,7 +503,7 @@ extension LMService {
             }
         }
 
-        return MLXLMCommon.Chat.Message(role: role, content: message.content, images: images, videos: videos)
+        return MLXLMCommon.Chat.Message(role: role, content: content, images: images, videos: videos)
     }
 }
 

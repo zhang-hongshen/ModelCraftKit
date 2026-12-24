@@ -57,6 +57,5 @@ let package = Package(
                 .linkedLibrary("sqlite3"),
             ]
         ),
-    ],
-    swiftLanguageModes: [.v5]
+    ]
 )

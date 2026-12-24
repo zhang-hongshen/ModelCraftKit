@@ -108,22 +108,16 @@ enum VideoTool {
               let resolution = LTXVideoResolution(rawValue: resolutionValue) else {
             throw LTXVideoToolError.unsupportedResolution(input.resolution ?? 0)
         }
-        let frames = try await evaluator.generate(
+        let duration = try await evaluator.generate(
             prompt: input.prompt,
             ratio: ratio,
             resolution: resolution,
             duration: input.duration,
-            seed: seed
+            seed: seed,
+            outputPath: url
         ) { progress in
             await ToolExecutionProgressReporter.videoGeneration?(progress)
         }
-        try Task.checkCancellation()
-        await ToolExecutionProgressReporter.videoGeneration?(.writing)
-        try Task.checkCancellation()
-        let duration = try await LTXVideoIO.saveVideo(
-            frames: frames,
-            fps: LTXVideoEvaluateParameters.frameRate,
-            outputPath: url)
         try Task.checkCancellation()
         return (TextToVideoOutput(videoURL: try ResourceStore.importFile(url), mimeType: type.preferredMIMEType!), duration)
     }

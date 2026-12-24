@@ -31,7 +31,10 @@ final class LTXVideo {
         self.runtimeProfile = runtimeProfile
     }
 
-    func encodePrompt(_ parameters: LTXVideoEvaluateParameters) async throws -> LTXVideoPromptEncoding {
+    func encodePrompt(
+        _ parameters: LTXVideoEvaluateParameters,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> LTXVideoPromptEncoding {
         try Task.checkCancellation()
         if tokenizer == nil {
             tokenizer = LTXVideoTokenizer(tokenizer: try await LTXVideoLoader.loadTokenizer(configuration: configuration))
@@ -58,7 +61,8 @@ final class LTXVideo {
 
     func generateLatents(
         _ parameters: LTXVideoEvaluateParameters,
-        progress: LTXVideoProgressHandler = { _ in }
+        progress: LTXVideoProgressHandler = { _ in },
+        isolation: isolated (any Actor)? = #isolation
     ) async throws -> MLXArray {
         let promptEncoding = try await encodePrompt(parameters)
         try Task.checkCancellation()
@@ -136,7 +140,8 @@ final class LTXVideo {
 
     func generate(
         _ parameters: LTXVideoEvaluateParameters,
-        progress: LTXVideoProgressHandler = { _ in }
+        progress: LTXVideoProgressHandler = { _ in },
+        isolation: isolated (any Actor)? = #isolation
     ) async throws -> MLXArray {
         var latents = try await generateLatents(parameters, progress: progress)
         try Task.checkCancellation()

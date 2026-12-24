@@ -188,8 +188,8 @@ enum ToolExecutor {
                     let result = try await tool.execute(toolCall, context)
                     reply(result.text)
                     toolCallResult.isError = result.isError
-                } else if let connector = Connector(toolName: toolCall.function.name) {
-                    (toolCallResult, message) = try await ConnectorTool.call(toolCall, connector: connector)
+                } else if let server = MCPTool.server(forToolName: toolCall.function.name) {
+                    (toolCallResult, message) = try await MCPTool.call(toolCall, server: server)
                 } else {
                     toolCallResult.isError = true
                     reply("Unknown tool: \(toolCall.function.name)")

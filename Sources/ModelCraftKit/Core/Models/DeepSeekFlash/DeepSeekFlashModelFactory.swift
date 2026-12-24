@@ -66,7 +66,7 @@ actor DeepSeekFlashModelFactory {
 
     func tokenCount(
         prompt: String,
-        images: [UserInput.Image],
+        images: sending [UserInput.Image],
         hub: HubCache = .default
     ) async throws -> Int {
         switch state {

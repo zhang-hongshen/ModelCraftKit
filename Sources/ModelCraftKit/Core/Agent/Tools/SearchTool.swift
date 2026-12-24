@@ -7,7 +7,7 @@
 
 import Foundation
 import SwiftData
-import MapKit
+@preconcurrency import MapKit
 
 import MLXLMCommon
 

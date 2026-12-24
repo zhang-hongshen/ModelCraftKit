@@ -104,7 +104,7 @@ enum TaskTool {
     }
 }
 
-struct TaskToolInput: Codable {
+struct TaskToolInput: Codable, Sendable {
     let action: String
     let ticketID: String?
     let goal: String?
@@ -120,7 +120,7 @@ struct TaskToolInput: Codable {
     }
 }
 
-struct TaskToolOutput: Codable { let content: String
+struct TaskToolOutput: Codable, Sendable { let content: String
 }
 
 private enum TaskToolError: LocalizedError {

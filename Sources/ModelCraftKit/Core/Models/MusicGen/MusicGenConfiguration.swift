@@ -27,7 +27,7 @@ struct MusicGenConfiguration: Sendable {
     
     
     func download(
-        hub: HubCache = .default, progressHandler: @escaping (Progress) -> Void = { _ in }
+        hub: HubCache = .default, progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws {
         let repo = self.id
         try await hub.downloadSnapshot(
@@ -221,7 +221,7 @@ struct MusicGenAudioEncoderParameters: Codable, Sendable {
     let useConvShortcut: Bool?
     
     func download(
-        hub: HubCache = .default, progressHandler: @escaping (Progress) -> Void = { _ in }
+        hub: HubCache = .default, progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws {
         let repo = self.id
         try await hub.downloadSnapshot(
@@ -246,7 +246,7 @@ struct MusicGenTextEncoderParameters: Codable, Sendable {
     let vocabSize: Int
     
     func download(
-        hub: HubCache = .default, progressHandler: @escaping (Progress) -> Void = { _ in }
+        hub: HubCache = .default, progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws {
         let repo = self.id
         try await hub.downloadSnapshot(

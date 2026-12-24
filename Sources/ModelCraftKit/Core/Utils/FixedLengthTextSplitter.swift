@@ -7,7 +7,7 @@
 
 import Foundation
 
-final class FixedLengthTextSplitter: TextSplitter {
+final class FixedLengthTextSplitter: TextSplitter, Sendable {
     
     private let separator: CharacterSet
     private let chunkSize: Int

@@ -6,12 +6,17 @@
 //
 
 import Foundation
+import Synchronization
 
-public final class SkillManager {
+public final class SkillManager: Sendable {
     
     public static let shared = SkillManager()
     
-    public private(set) var skills: [String: Skill] = [:]
+    private let _skills = Mutex<[String: Skill]>([:])
+
+    public var skills: [String: Skill] {
+        _skills.withLock { $0 }
+    }
     
     public func loadSkills() {
         var loadedSkills: [String: Skill] = [:]
@@ -28,7 +33,7 @@ public final class SkillManager {
             }
         }
 
-        skills = loadedSkills
+        _skills.withLock { $0 = loadedSkills }
     }
 
     private var skillDirectories: [URL] {

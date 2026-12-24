@@ -370,7 +370,9 @@ public final class ModelEvolution {
                 host_statistics64(host, HOST_VM_INFO64, $0, &count)
             }
         }
-        let available = (UInt64(statistics.free_count) + UInt64(statistics.inactive_count)) * UInt64(vm_kernel_page_size)
+        var pageSize: vm_size_t = 0
+        host_page_size(host, &pageSize)
+        let available = (UInt64(statistics.free_count) + UInt64(statistics.inactive_count)) * UInt64(pageSize)
         return result == KERN_SUCCESS && available >= max(reserve, 1_000_000_000)
     }
 }

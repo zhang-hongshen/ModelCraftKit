@@ -110,12 +110,20 @@ public struct ToolApprovalRequest: Sendable {
     public let detail: String?
 
     public var allowsAlways: Bool
+    public var isDestructive: Bool
 
-    public init(toolName: String, title: String, detail: String? = nil, allowsAlways: Bool) {
+    public init(
+        toolName: String,
+        title: String,
+        detail: String? = nil,
+        allowsAlways: Bool,
+        isDestructive: Bool = false
+    ) {
         self.toolName = toolName
         self.title = title
         self.detail = detail
         self.allowsAlways = allowsAlways
+        self.isDestructive = isDestructive
     }
 }
 
@@ -309,8 +317,8 @@ extension ToolCall {
         case ToolNames.executeCommand:
             !isReadOnlyCommand
         default:
-            Connector(toolName: function.name) != nil
-                && !ConnectorTool.isReadOnly(toolName: function.name)
+            MCPTool.server(forToolName: function.name) != nil
+                && !MCPTool.isReadOnly(toolName: function.name)
         }
     }
 
@@ -347,7 +355,7 @@ extension ToolCall {
         case ToolNames.moveFile:
             return function.arguments["overwrite"]?.boolValue == true
         default:
-            return false
+            return MCPTool.isDestructive(toolName: function.name)
         }
     }
 
@@ -363,7 +371,8 @@ extension ToolCall {
             toolName: function.name,
             title: localizedDescription(.running),
             detail: approvalDetail,
-            allowsAlways: !requiresFreshApproval)
+            allowsAlways: !requiresFreshApproval,
+            isDestructive: MCPTool.isDestructive(toolName: function.name))
     }
 
     private var approvalDetail: String? {
@@ -412,12 +421,31 @@ extension ToolCall {
             return messageID.map { String(localized: "Chat: \(threadID)\nDelete from user message \($0) through the end.") }
                 ?? String(localized: "Chat: \(threadID)\nDelete all messages, originating tasks and the thread folder.")
         default:
-            guard Connector(toolName: function.name) != nil else { return nil }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            return (try? encoder.encode(function.arguments))
-                .map { String(decoding: $0, as: UTF8.self) }
+            guard MCPTool.server(forToolName: function.name) != nil else { return nil }
+            return formattedMCPArguments
         }
+    }
+
+    /// Formats MCP tool arguments for human review so multiline SQL, commands, and paths stay readable.
+    private var formattedMCPArguments: String? {
+        guard !function.arguments.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let lines = function.arguments.keys.sorted().map { key -> String in
+            let value = function.arguments[key]!
+            if let text = value.stringValue {
+                if text.contains("\n") {
+                    return "\(key):\n\(text)"
+                }
+                return "\(key): \(text)"
+            }
+            if let encoded = try? encoder.encode(value),
+               let string = String(data: encoded, encoding: .utf8) {
+                return "\(key): \(string)"
+            }
+            return "\(key): \(value)"
+        }
+        return lines.joined(separator: "\n")
     }
 
     public var fileDisplayName: String? {
@@ -717,16 +745,24 @@ extension ToolCall {
         case ToolNames.updateProject:
             return nativeDescription(status, running: "Renaming a project", completed: "Renamed a project", failed: "Project rename failed")
         default:
-            guard let connector = Connector(toolName: function.name) else {
+            guard let server = MCPTool.server(forToolName: function.name) else {
                 return String(localized: "Unknown Tool Call")
+            }
+            if let title = MCPTool.toolTitle(for: function.name) {
+                switch status {
+                case .running, .completed:
+                    return "\(server.name) · \(title)"
+                case .failed:
+                    return String(localized: "\(server.name) · \(title) failed")
+                }
             }
             switch status {
             case .running:
-                return String(localized: "Using \(connector.name)")
+                return String(localized: "Using \(server.name)")
             case .completed:
-                return String(localized: "Used \(connector.name)")
+                return String(localized: "Used \(server.name)")
             case .failed:
-                return String(localized: "\(connector.name) failed")
+                return String(localized: "\(server.name) failed")
             }
         }
     }
@@ -851,8 +887,8 @@ extension ToolCall {
              ToolNames.createProject, ToolNames.updateProject:
             return [(.changeModelCraft, id)]
         default:
-            guard let connector = Connector(toolName: name) else { return [] }
-            return [(.useApp, connector.rawValue)]
+            guard let server = MCPTool.server(forToolName: name) else { return [] }
+            return [(.useApp, server.id)]
         }
     }
 }

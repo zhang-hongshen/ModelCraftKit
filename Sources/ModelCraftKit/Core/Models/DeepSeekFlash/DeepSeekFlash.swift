@@ -23,7 +23,8 @@ enum DeepSeekFlashGeneration: Sendable {
     case info(DeepSeekFlashCompletionInfo)
 }
 
-final class DeepSeekFlash {
+// Immutable model configuration/weights; mutable promptCache and expert cache are lock-protected.
+final class DeepSeekFlash: @unchecked Sendable {
     /// Drafts whose confidence, as a probability, falls below this are not verified, so an unlikely
     /// draft does not make the main model read extra experts.
     private static let draftConfidenceThreshold: Float = 0.5

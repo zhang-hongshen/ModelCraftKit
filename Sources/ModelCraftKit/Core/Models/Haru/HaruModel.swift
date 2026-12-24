@@ -34,7 +34,7 @@ public enum HaruConfiguration {
         return directory
     }
 
-    public static func download(in hub: HubCache = .default, progress: @escaping (Progress) -> Void = { _ in }) async throws -> URL {
+    public static func download(in hub: HubCache = .default, progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> URL {
         try await hub.downloadSnapshot(id: repositoryID, matching: files, progressHandler: progress)
     }
 }

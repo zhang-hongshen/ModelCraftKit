@@ -585,7 +585,7 @@ struct ProjectHistoryInput: Codable {
     let offset: Int?
 }
 
-struct ProjectHistoryMatch: Codable {
+struct ProjectHistoryMatch: Codable, Sendable {
     let thread_id: UUID
     let message_id: UUID
     let title: String?
@@ -597,7 +597,7 @@ struct ProjectHistoryMatch: Codable {
     let files: [String]
 }
 
-struct ProjectHistoryOutput: Codable {
+struct ProjectHistoryOutput: Codable, Sendable {
     let matches: [ProjectHistoryMatch]
     let next_offset: Int?
 }
@@ -612,7 +612,7 @@ struct ThreadListInput: Codable {
         case projectID = "project_id"
     }
 }
-struct ThreadListOutput: Codable {
+struct ThreadListOutput: Codable, Sendable {
     let threads: [ThreadOutput]
     let next_offset: Int?
 }
@@ -642,21 +642,21 @@ struct ThreadCreateInput: Codable {
 }
 struct ThreadMessagesDeleteInput: Codable { let thread_id: String; let message_id: String
 }
-struct ThreadDeletionOutput: Codable { let thread_id: String; let deleted_messages: Int?
+struct ThreadDeletionOutput: Codable, Sendable { let thread_id: String; let deleted_messages: Int?
 }
-struct ThreadMessageOutput: Codable {
+struct ThreadMessageOutput: Codable, Sendable {
     let message_id: String
     let role: String
     let content: String
     let truncated: Bool
     let files: [String]
 }
-struct ThreadReadOutput: Codable {
+struct ThreadReadOutput: Codable, Sendable {
     let thread: ThreadOutput
     let messages: [ThreadMessageOutput]
     let next_offset: Int?
 }
-public struct ThreadOutput: Codable {
+public struct ThreadOutput: Codable, Sendable {
     let thread_id: String
     let title: String?
     let project_id: String?

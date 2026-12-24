@@ -7,12 +7,17 @@
 
 import CoreLocation
 
-final class LocationManager: NSObject, CLLocationManagerDelegate {
+final class LocationManager: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
     
     static let shared = LocationManager()
     
+    private let lock = NSLock()
     private let manager = CLLocationManager()
-    var currentLocation: CLLocation?
+    private var _currentLocation: CLLocation?
+    var currentLocation: CLLocation? {
+        get { lock.withLock { _currentLocation } }
+        set { lock.withLock { _currentLocation = newValue } }
+    }
     
     func checkLocationAuthorization() {
         

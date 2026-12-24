@@ -9,7 +9,7 @@ import Foundation
 import MLXLMCommon
 import Tokenizers
 
-final class DeepSeekFlashEvaluator {
+final class DeepSeekFlashEvaluator: Sendable {
     static let repositoryID = DeepSeekFlashConfiguration.repositoryID
 
     private static let toolCallsStart = "<｜DSML｜tool_calls>"
@@ -18,7 +18,7 @@ final class DeepSeekFlashEvaluator {
     private let modelFactory = DeepSeekFlashModelFactory()
 
     func tokenCount(
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec] = []
     ) async throws -> Int {
         let input = try render(messages: messages, tools: tools)
@@ -32,7 +32,7 @@ final class DeepSeekFlashEvaluator {
     }
 
     func prepare(
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec],
         maximumSequenceLength: Int
     ) async throws -> (DeepSeekFlash, DeepSeekFlashPreparedInput) {
@@ -133,9 +133,9 @@ final class DeepSeekFlashEvaluator {
     }
 
     private func render(
-        messages: [MLXLMCommon.Chat.Message],
+        messages: sending [MLXLMCommon.Chat.Message],
         tools: [ToolSpec]
-    ) throws -> (prompt: String, images: [UserInput.Image]) {
+    ) throws -> sending (prompt: String, images: [UserInput.Image]) {
         var prompt = "<｜begin▁of▁sentence｜>"
         var toolsWritten = false
         var images = [UserInput.Image]()

@@ -25,7 +25,7 @@ actor H3ModelFactory {
     func load(
         hub: HubCache = .default,
         configuration: H3Configuration,
-        progressHandler: @escaping (Progress) -> Void = { _ in }
+        progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws -> H3Base {
         switch states[configuration.task] ?? .idle {
         case .loaded(let model):

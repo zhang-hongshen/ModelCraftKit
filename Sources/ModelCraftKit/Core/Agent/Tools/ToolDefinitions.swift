@@ -214,12 +214,12 @@ public enum ToolDefinition {
             + hostTools.withLock { tools in tools.sorted { $0.key < $1.key }.compactMap { $0.value.schema() } }
     }
 
-    /// When tools load on demand, a thread starts with the core tools, the installed connectors'
+    /// When tools load on demand, a thread starts with the core tools, the installed MCP servers'
     /// tools and `search_tools`, and every tool a search finds is appended in the order it was
     /// found, so the list only grows and earlier requests stay a prefix. Otherwise every tool is
     /// offered on every request. Project search is added in project threads, which is fixed for the
-    /// life of a thread; connector tools change only when the user installs or uninstalls a
-    /// connector, and are never deferred because the user installed them to be used.
+    /// life of a thread; MCP tools change only when a server is installed or uninstalled, and are
+    /// never deferred because the host registered them to be used.
     public static func allToolSchema(for thread: Thread?) -> [ToolSpec] {
         var tools = coreTools.map(\.schema)
         if let thread {
@@ -231,7 +231,7 @@ public enum ToolDefinition {
             tools.append(ModelCraftTool.searchProjectHistory(projectID: projectID, excluding: thread.id).schema)
             tools.append(SearchTool.searchProject(projectID: projectID).schema)
         }
-        tools += Connector.allCases.flatMap(ConnectorTool.schemas(of:))
+        tools += MCPTool.allSchemas()
         if UserDefaults.modelCraft.value(
             forKey: UserDefaults.loadToolsWhenNeeded,
             default: UserDefaultSettings.loadToolsWhenNeeded) {

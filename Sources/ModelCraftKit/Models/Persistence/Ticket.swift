@@ -91,7 +91,7 @@ public final class Ticket {
     }
 }
 
-public enum TicketStatus: String, Codable, CaseIterable {
+public enum TicketStatus: String, Codable, CaseIterable, Sendable {
     case working, waiting, completed, blocked, failed, paused
 
     public var title: LocalizedStringResource {

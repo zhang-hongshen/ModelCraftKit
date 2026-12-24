@@ -8,7 +8,8 @@
 import ApplicationServices
 import AppKit
 
-final class UIManager {
+// Thread-safe via NSCache; cached UIElement snapshots are immutable after insertion.
+final class UIManager: @unchecked Sendable {
     
     static let shared = UIManager()
     

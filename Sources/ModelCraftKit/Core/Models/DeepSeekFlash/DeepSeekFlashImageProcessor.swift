@@ -28,7 +28,8 @@ enum DeepSeekFlashImageProcessorError: Error, LocalizedError {
     }
 }
 
-struct DeepSeekFlashImageInput {
+// Immutable image tensor and layout metadata; patches is never mutated after preparation.
+struct DeepSeekFlashImageInput: @unchecked Sendable {
     let start: Int
     let patches: MLXArray
     let visionHeight: Int
@@ -37,7 +38,7 @@ struct DeepSeekFlashImageInput {
     let permutation: [Int]
 }
 
-struct DeepSeekFlashPreparedInput {
+struct DeepSeekFlashPreparedInput: Sendable {
     let tokenIDs: [Int]
     let images: [DeepSeekFlashImageInput]
 }

@@ -6,7 +6,7 @@
 //
 
 import MLXLMCommon
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import AppKit
 import Carbon.HIToolbox
 import CoreGraphics

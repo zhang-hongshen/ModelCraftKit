@@ -8,7 +8,8 @@
 import Foundation
 
 extension UserDefaults {
-    public static let modelCraft: UserDefaults = {
+    // UserDefaults is documented as thread-safe by Foundation.
+    public nonisolated(unsafe) static let modelCraft: UserDefaults = {
         let domain = "com.zhanghongshen.ModelCraft"
         if Bundle.main.bundleIdentifier == domain {
             return .standard
@@ -56,7 +57,7 @@ public enum UserDefaultSettings {
         .appendingPathComponent(".agents/skills")
 }
 
-public enum Appearance: String {
+public enum Appearance: String, Sendable {
     case system = "system"
     case light = "light"
     case dark = "dark"

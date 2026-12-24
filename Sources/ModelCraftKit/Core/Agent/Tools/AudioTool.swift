@@ -29,10 +29,8 @@ enum AudioTool {
             let type = UTType.wav
             let url = ProjectToolContext.threadDirectory.appendingPathComponent(UUID().uuidString, conformingTo: type)
             defer { try? FileManager.default.removeItem(at: url) }
-            let audio = try await evaluator.generate(prompt: input.prompt)
-            try Task.checkCancellation()
             do {
-                try await evaluator.saveAudio(to: url, audio: audio)
+                try await evaluator.generate(prompt: input.prompt, outputURL: url)
                 try Task.checkCancellation()
             } catch {
                 try? FileManager.default.removeItem(at: url)

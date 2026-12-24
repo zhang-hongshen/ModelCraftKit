@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct Skill: Identifiable, Codable {
+public struct Skill: Identifiable, Codable, Sendable {
     public let id: UUID
 
     public let name: String

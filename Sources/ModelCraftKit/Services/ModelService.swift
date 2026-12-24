@@ -17,22 +17,26 @@ public enum ModelService {
     
     private static let baseURL = "https://huggingface.co/api"
     
+    private struct SearchParameters: Encodable, Sendable {
+        let author = "mlx-community"
+        let filter = "mlx"
+        let expand = ["config", "downloads", "tags", "pipeline_tag", "safetensors", "sha"]
+        let pipeline_tag: String
+        let sort = "downloads"
+        let direction = "-1"
+        let limit: Int
+        let skip: Int
+        let search: String?
+    }
+
     @MainActor
     public static func searchModel(keyword: String, category: ModelCategory, page: Int = 0, pageSize: Int = 20) async throws -> (models: [ModelStoreModel], hasMore: Bool) {
-        var parameters: [String: Any] = [
-            "author": "mlx-community",
-            "filter": "mlx",
-            "expand": ["config", "downloads", "tags", "pipeline_tag", "safetensors", "sha"],
-            "pipeline_tag": category.rawValue,
-            "sort": "downloads",
-            "direction": "-1",
-            "limit": pageSize,
-            "skip": page * pageSize,
-        ]
-        
-        if !keyword.isEmpty {
-            parameters["search"] = keyword
-        }
+        let parameters = SearchParameters(
+            pipeline_tag: category.rawValue,
+            limit: pageSize,
+            skip: page * pageSize,
+            search: keyword.isEmpty ? nil : keyword
+        )
         
         let candidates = try await AF.request(baseURL + "/models", method: .get, parameters: parameters)
                 .validate()

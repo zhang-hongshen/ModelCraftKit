@@ -12,8 +12,8 @@ import NaturalLanguage
 /// Semantic text splitter:
 /// Split text into sentences, embed each, compute similarities,
 /// cut when similarity drops below threshold or drops suddenly.
-final class SemanticTextSplitter: TextSplitter {
-    typealias EmbeddingFn = (String) -> [Double]?
+final class SemanticTextSplitter: TextSplitter, Sendable {
+    typealias EmbeddingFn = @Sendable (String) -> [Double]?
 
     private let embed: EmbeddingFn
     private let simThreshold: Double

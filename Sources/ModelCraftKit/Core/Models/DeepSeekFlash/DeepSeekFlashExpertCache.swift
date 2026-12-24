@@ -18,7 +18,7 @@ struct DeepSeekFlashExpertSource {
 
 /// Routed expert weights read from the checkpoint when a step routes to them, kept while they
 /// fit in `budget` bytes and evicted least recently used first.
-final class DeepSeekFlashExpertCache {
+final class DeepSeekFlashExpertCache: @unchecked Sendable {
     /// The tensors of one expert, in the order `DeepSeekFlashSwitchGLU(stacking:)` expects.
     static let tensorNames = [
         "w1.weight", "w1.scale", "w2.weight", "w2.scale", "w3.weight", "w3.scale",
@@ -30,7 +30,12 @@ final class DeepSeekFlashExpertCache {
         var lastUse: Int
     }
 
-    var budget = 0
+    private let lock = NSLock()
+    private var _budget = 0
+    var budget: Int {
+        get { lock.withLock { _budget } }
+        set { lock.withLock { _budget = newValue } }
+    }
     private var entries: [String: Entry] = [:]
     private var byteCount = 0
     private var useCount = 0
@@ -43,49 +48,51 @@ final class DeepSeekFlashExpertCache {
         _ expertIDs: [Int],
         from source: DeepSeekFlashExpertSource
     ) throws -> [[MLXArray]] {
-        useCount += 1
-        let keys = expertIDs.map { source.prefix + String($0) }
-        let missingKeys = keys.filter { entries[$0] == nil }
-        if !missingKeys.isEmpty {
-            var reads = [MLXArray]()
-            for (streamIndex, stream) in streams.enumerated() {
-                let assignedKeys = stride(
-                    from: streamIndex, to: missingKeys.count, by: streams.count
-                ).map { missingKeys[$0] }
-                guard !assignedKeys.isEmpty else { continue }
-                // Loading only parses the header; each tensor is read when it is evaluated.
-                let tensors = try MLX.loadArrays(url: source.url, stream: .stream(stream))
-                for key in assignedKeys {
-                    let arrays = try Self.tensorNames.map { name in
-                        guard let array = tensors["\(key).\(name)"] else {
-                            throw DeepSeekFlashLoaderError.invalidIndex(source.url)
+        try lock.withLock {
+            useCount += 1
+            let keys = expertIDs.map { source.prefix + String($0) }
+            let missingKeys = keys.filter { entries[$0] == nil }
+            if !missingKeys.isEmpty {
+                var reads = [MLXArray]()
+                for (streamIndex, stream) in streams.enumerated() {
+                    let assignedKeys = stride(
+                        from: streamIndex, to: missingKeys.count, by: streams.count
+                    ).map { missingKeys[$0] }
+                    guard !assignedKeys.isEmpty else { continue }
+                    // Loading only parses the header; each tensor is read when it is evaluated.
+                    let tensors = try MLX.loadArrays(url: source.url, stream: .stream(stream))
+                    for key in assignedKeys {
+                        let arrays = try Self.tensorNames.map { name in
+                            guard let array = tensors["\(key).\(name)"] else {
+                                throw DeepSeekFlashLoaderError.invalidIndex(source.url)
+                            }
+                            return array
                         }
-                        return array
+                        let size = arrays.reduce(0) { $0 + $1.nbytes }
+                        entries[key] = Entry(arrays: arrays, byteCount: size, lastUse: useCount)
+                        byteCount += size
+                        reads += arrays
                     }
-                    let size = arrays.reduce(0) { $0 + $1.nbytes }
-                    entries[key] = Entry(arrays: arrays, byteCount: size, lastUse: useCount)
-                    byteCount += size
-                    reads += arrays
                 }
+                asyncEval(reads)
             }
-            asyncEval(reads)
+            for key in keys {
+                entries[key]?.lastUse = useCount
+            }
+            evictLocked()
+            return keys.map { entries[$0]!.arrays }
         }
-        for key in keys {
-            entries[key]?.lastUse = useCount
-        }
-        evict()
-        return keys.map { entries[$0]!.arrays }
     }
 
     /// Drops the least recently used experts until the cache fits its budget, keeping the ones
     /// the current step needs.
-    private func evict() {
-        guard byteCount > budget else { return }
+    private func evictLocked() {
+        guard byteCount > _budget else { return }
         let candidates = entries
             .filter { $0.value.lastUse < useCount }
             .sorted { $0.value.lastUse < $1.value.lastUse }
         for (key, entry) in candidates {
-            guard byteCount > budget else { break }
+            guard byteCount > _budget else { break }
             entries[key] = nil
             byteCount -= entry.byteCount
         }

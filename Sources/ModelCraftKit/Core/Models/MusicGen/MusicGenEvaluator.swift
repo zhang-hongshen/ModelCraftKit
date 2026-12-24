@@ -9,33 +9,10 @@ import Foundation
 import MLX
 
 
-final class MusicGenEvaluator {
-
-    private let modelFactory = MusicGenModelFactory()
-    
-    func generate(prompt: String) async throws -> MLXArray {
-        try Task.checkCancellation()
-        let model = try await modelFactory.load()
-        try Task.checkCancellation()
-        var parameters = modelFactory.configuration.defaultParameters()
-        parameters.prompt = prompt
-        let result = try model.generate(parameters)
-        try Task.checkCancellation()
-        return result
-    }
-    
-    func saveAudio(to url: URL, audio: MLXArray) throws {
-        try Task.checkCancellation()
-        try MusicGenIO.saveAudio(to: url, audio: audio,
-                             samplingRate: modelFactory.configuration.audioEncoderParameters.samplingRate)
-        try Task.checkCancellation()
-    }
-}
-
-actor MusicGenModelFactory {
+actor MusicGenEvaluator {
     private enum LoadState {
         case idle
-        case loading(Task<MusicGen, Error>)
+        case loading(Task<Void, Error>)
         case loaded(MusicGen)
     }
 
@@ -48,24 +25,39 @@ actor MusicGenModelFactory {
         self.conserveMemory = Memory.memoryLimit < 8 * 1024 * 1024 * 1024
     }
 
-    func load() async throws -> MusicGen {
+    func generate(prompt: String, outputURL: URL) async throws {
+        try Task.checkCancellation()
+        let model = try await load()
+        try Task.checkCancellation()
+        var parameters = configuration.defaultParameters()
+        parameters.prompt = prompt
+        let audio = try model.generate(parameters)
+        try Task.checkCancellation()
+        try MusicGenIO.saveAudio(
+            to: outputURL,
+            audio: audio,
+            samplingRate: configuration.audioEncoderParameters.samplingRate)
+        try Task.checkCancellation()
+    }
+
+    private func load() async throws -> MusicGen {
         try Task.checkCancellation()
         switch loadState {
         case .idle:
-            let task = Task {
+            let configuration = self.configuration
+            let task = Task<Void, Error> {
                 try await configuration.download()
                 try Task.checkCancellation()
+            }
+
+            loadState = .loading(task)
+            do {
+                try await waitForDownload(task)
                 let model = try MusicGen(configuration: configuration)
                 if !conserveMemory {
                     try model.ensureLoaded()
                 }
                 try Task.checkCancellation()
-                return model
-            }
-
-            loadState = .loading(task)
-            do {
-                let model = try await waitForLoad(task)
                 loadState = conserveMemory ? .idle : .loaded(model)
                 return model
             } catch {
@@ -74,7 +66,17 @@ actor MusicGenModelFactory {
             }
         case .loading(let task):
             do {
-                return try await waitForLoad(task)
+                try await waitForDownload(task)
+                if case .loaded(let model) = loadState {
+                    return model
+                }
+                let model = try MusicGen(configuration: configuration)
+                if !conserveMemory {
+                    try model.ensureLoaded()
+                }
+                try Task.checkCancellation()
+                loadState = conserveMemory ? .idle : .loaded(model)
+                return model
             } catch {
                 loadState = .idle
                 throw error
@@ -84,11 +86,10 @@ actor MusicGenModelFactory {
         }
     }
 
-    private func waitForLoad(_ task: Task<MusicGen, Error>) async throws -> MusicGen {
+    private func waitForDownload(_ task: Task<Void, Error>) async throws {
         try await withTaskCancellationHandler {
-            let model = try await task.value
+            try await task.value
             try Task.checkCancellation()
-            return model
         } onCancel: {
             task.cancel()
         }

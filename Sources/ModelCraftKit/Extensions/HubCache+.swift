@@ -33,7 +33,7 @@ extension HubCache {
         id: String,
         revision: String = "main",
         matching globs: [String] = [],
-        progressHandler: @escaping (Progress) -> Void = { _ in }
+        progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws -> URL {
         guard let repo = Repo.ID(rawValue: id) else {
             throw HubCacheError.cachedPathResolutionFailed(id)

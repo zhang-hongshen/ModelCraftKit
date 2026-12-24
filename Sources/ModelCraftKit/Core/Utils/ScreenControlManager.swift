@@ -14,7 +14,7 @@ import AppKit
 import ScreenCaptureKit
 
 
-final class ScreenControlManager {
+final class ScreenControlManager: @unchecked Sendable {
 
     static let shared = ScreenControlManager()
 
@@ -22,9 +22,18 @@ final class ScreenControlManager {
     /// themselves, which makes the coordinates they read off them imprecise.
     static let maxScreenshotEdge: CGFloat = 1280
 
+    private let lock = NSLock()
+    private var _screenshotFrames: [pid_t: ScreenshotFrame] = [:]
+
     /// The latest screenshot of each application, keyed by process identifier, and of all
     /// displays under 0. Coordinates the model reads off a screenshot resolve against it.
-    private(set) var screenshotFrames: [pid_t: ScreenshotFrame] = [:]
+    var screenshotFrames: [pid_t: ScreenshotFrame] {
+        lock.withLock { _screenshotFrames }
+    }
+
+    private func setScreenshotFrame(_ frame: ScreenshotFrame, for pid: pid_t) {
+        lock.withLock { _screenshotFrames[pid] = frame }
+    }
 
     // MARK: - Screenshot
 
@@ -59,9 +68,11 @@ final class ScreenControlManager {
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(display: display, including: shown),
             configuration: config)
-        screenshotFrames[app.processIdentifier] = ScreenshotFrame(
-            origin: rect.origin, scale: scale,
-            size: CGSize(width: image.width, height: image.height))
+        setScreenshotFrame(
+            ScreenshotFrame(
+                origin: rect.origin, scale: scale,
+                size: CGSize(width: image.width, height: image.height)),
+            for: app.processIdentifier)
         return image
     }
 
@@ -73,25 +84,18 @@ final class ScreenControlManager {
         let scale = min(1, Self.maxScreenshotEdge / max(captureFrame.width, captureFrame.height))
         let cursorWindows = content.windows.filter { $0.windowID == VirtualCursor.windowID }
 
-        // Capture each display concurrently at the screenshot's scale
+        // Capture each display at the screenshot's scale
         var captures: [(image: CGImage, frame: CGRect)] = []
-        try await withThrowingTaskGroup(of: (CGImage, CGRect).self) { group in
-            for display in content.displays {
-                group.addTask {
-                    try Task.checkCancellation()
-                    let config = SCStreamConfiguration()
-                    config.width = Int((display.frame.width * scale).rounded())
-                    config.height = Int((display.frame.height * scale).rounded())
-                    config.showsCursor = false
-                    config.colorSpaceName = CGColorSpace.sRGB
-                    let filter = SCContentFilter(display: display, excludingWindows: cursorWindows)
-                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    return (image, display.frame)
-                }
-            }
-            for try await result in group {
-                captures.append(result)
-            }
+        for display in content.displays {
+            try Task.checkCancellation()
+            let config = SCStreamConfiguration()
+            config.width = Int((display.frame.width * scale).rounded())
+            config.height = Int((display.frame.height * scale).rounded())
+            config.showsCursor = false
+            config.colorSpaceName = CGColorSpace.sRGB
+            let filter = SCContentFilter(display: display, excludingWindows: cursorWindows)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            captures.append((image, display.frame))
         }
         try Task.checkCancellation()
 
@@ -117,9 +121,11 @@ final class ScreenControlManager {
             ctx.draw(image, in: CGRect(x: destX, y: destY, width: frame.width, height: frame.height))
         }
         guard let image = ctx.makeImage() else { throw ScreenControlError.captureFailed }
-        screenshotFrames[0] = ScreenshotFrame(
-            origin: captureFrame.origin, scale: scale,
-            size: CGSize(width: width, height: height))
+        setScreenshotFrame(
+            ScreenshotFrame(
+                origin: captureFrame.origin, scale: scale,
+                size: CGSize(width: width, height: height)),
+            for: 0)
         return image
     }
 
@@ -153,10 +159,15 @@ final class ScreenControlManager {
 
     // MARK: - Virtual Pointer
 
+    private var _pointer: CGPoint = CGEvent(source: nil)?.location ?? .zero
+
     /// Where the agent's pointer is, in global screen points. Mouse actions post events
     /// directly to the process that owns the window under this point, so the user's real
     /// cursor never moves.
-    private(set) var pointer: CGPoint = CGEvent(source: nil)?.location ?? .zero
+    var pointer: CGPoint {
+        get { lock.withLock { _pointer } }
+        set { lock.withLock { _pointer = newValue } }
+    }
 
     private let eventSource = CGEventSource(stateID: .privateState)
 
@@ -427,7 +438,7 @@ final class VirtualCursor {
 
 /// Where a screenshot sits on screen, so a pixel the model reads off it maps back to a
 /// global screen point.
-struct ScreenshotFrame {
+struct ScreenshotFrame: Sendable {
     /// The global screen point at the image's top-left corner.
     let origin: CGPoint
     /// Image pixels per screen point.

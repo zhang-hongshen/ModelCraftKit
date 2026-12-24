@@ -198,7 +198,7 @@ public struct LTXVideoConfiguration: Sendable {
 
     public func download(
         hub: HubCache = .default,
-        progressHandler: @escaping (Progress) -> Void = { _ in }
+        progressHandler: @escaping @Sendable (Progress) -> Void = { _ in }
     ) async throws {
         try await hub.downloadSnapshot(
             id: id,

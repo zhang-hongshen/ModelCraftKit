@@ -598,12 +598,6 @@ public final class NativeEventStore {
         let calendars = try matchingCalendars(
             title: input.list,
             entityType: .reminder)
-        let predicate = store.predicateForReminders(in: calendars)
-        let reminders: [EKReminder] = await withCheckedContinuation { continuation in
-            store.fetchReminders(matching: predicate) { reminders in
-                continuation.resume(returning: reminders ?? [])
-            }
-        }
         let query = input.query?.trimmingCharacters(in: .whitespacesAndNewlines)
         let dueFrom = try input.dueFrom.map {
             try NativeDateParser.date(from: $0)
@@ -612,27 +606,34 @@ public final class NativeEventStore {
             try NativeDateParser.date(from: $0)
         }
         let limit = min(max(input.limit ?? 20, 1), 100)
+        let completed = input.completed
 
-        return reminders
-            .filter { reminder in
-                if let completed = input.completed,
-                   reminder.isCompleted != completed
-                {
-                    return false
-                }
-                if let query, !query.isEmpty,
-                   !reminder.title.localizedCaseInsensitiveContains(query),
-                   reminder.notes?.localizedCaseInsensitiveContains(query) != true
-                {
-                    return false
-                }
-                let dueDate = reminder.dueDateComponents?.date
-                if let dueFrom, dueDate == nil || dueDate! < dueFrom { return false }
-                if let dueTo, dueDate == nil || dueDate! >= dueTo { return false }
-                return true
+        let predicate = store.predicateForReminders(in: calendars)
+        return await withCheckedContinuation { continuation in
+            store.fetchReminders(matching: predicate) { reminders in
+                let results = (reminders ?? [])
+                    .filter { reminder in
+                        if let completed,
+                           reminder.isCompleted != completed
+                        {
+                            return false
+                        }
+                        if let query, !query.isEmpty,
+                           !reminder.title.localizedCaseInsensitiveContains(query),
+                           reminder.notes?.localizedCaseInsensitiveContains(query) != true
+                        {
+                            return false
+                        }
+                        let dueDate = reminder.dueDateComponents?.date
+                        if let dueFrom, dueDate == nil || dueDate! < dueFrom { return false }
+                        if let dueTo, dueDate == nil || dueDate! >= dueTo { return false }
+                        return true
+                    }
+                    .prefix(limit)
+                    .map(ReminderOutput.init)
+                continuation.resume(returning: results)
             }
-            .prefix(limit)
-            .map(ReminderOutput.init)
+        }
     }
 
     public func readReminder(identifier: String) async throws -> ReminderOutput {
@@ -847,7 +848,7 @@ enum NativeEventStoreError: LocalizedError {
     }
 }
 
-public struct SearchCalendarInput: Codable {
+public struct SearchCalendarInput: Codable, Sendable {
     public let startAt: String
     public let endAt: String
     public let query: String?
@@ -869,7 +870,7 @@ public struct SearchCalendarInput: Codable {
     }
 }
 
-struct ReadCalendarEventInput: Codable {
+struct ReadCalendarEventInput: Codable, Sendable {
     let eventID: String
 
     enum CodingKeys: String, CodingKey {
@@ -877,7 +878,7 @@ struct ReadCalendarEventInput: Codable {
     }
 }
 
-public struct CreateCalendarEventInput: Codable {
+public struct CreateCalendarEventInput: Codable, Sendable {
     public let title: String
     public let startAt: String
     public let endAt: String
@@ -904,7 +905,7 @@ public struct CreateCalendarEventInput: Codable {
     }
 }
 
-public struct UpdateCalendarEventInput: Codable {
+public struct UpdateCalendarEventInput: Codable, Sendable {
     public let eventID: String
     public let title: String?
     public let startAt: String?
@@ -941,7 +942,7 @@ public struct UpdateCalendarEventInput: Codable {
     }
 }
 
-public struct CalendarEventOutput: Codable {
+public struct CalendarEventOutput: Codable, Sendable {
     public let eventID: String
     public let title: String
     public let startAt: String
@@ -973,7 +974,7 @@ public struct CalendarEventOutput: Codable {
     }
 }
 
-public struct SearchRemindersInput: Codable {
+public struct SearchRemindersInput: Codable, Sendable {
     public let query: String?
     public let list: String?
     public let completed: Bool?
@@ -997,7 +998,7 @@ public struct SearchRemindersInput: Codable {
     }
 }
 
-struct ReadReminderInput: Codable {
+struct ReadReminderInput: Codable, Sendable {
     let reminderID: String
 
     enum CodingKeys: String, CodingKey {
@@ -1005,7 +1006,7 @@ struct ReadReminderInput: Codable {
     }
 }
 
-public struct CreateReminderInput: Codable {
+public struct CreateReminderInput: Codable, Sendable {
     public let title: String
     public let list: String?
     public let notes: String?
@@ -1026,7 +1027,7 @@ public struct CreateReminderInput: Codable {
     }
 }
 
-public struct UpdateReminderInput: Codable {
+public struct UpdateReminderInput: Codable, Sendable {
     public let reminderID: String
     public let title: String?
     public let list: String?
@@ -1057,7 +1058,7 @@ public struct UpdateReminderInput: Codable {
     }
 }
 
-public struct ReminderOutput: Codable {
+public struct ReminderOutput: Codable, Sendable {
     public let reminderID: String
     public let title: String
     public let list: String

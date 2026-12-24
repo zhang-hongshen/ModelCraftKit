@@ -57,9 +57,13 @@ extension Project {
         query: String,
         purpose: ProjectSearchPurpose = .automatic,
         numOfResults: Int = 10,
-        additionalWorkingDirectories: [URL] = []
+        additionalWorkingDirectories: [URL] = [],
+        isolation: isolated (any Actor)? = #isolation
     ) async -> [ProjectSearchResult] {
-        await ProjectSearchIndex(dbPath: dbPath).search(
+        let dbPath = self.dbPath
+        let workingDirectory = self.workingDirectory
+        let resources = self.resources
+        return await ProjectSearchIndex(dbPath: dbPath).search(
             query: query,
             purpose: purpose,
             workingDirectory: workingDirectory,
