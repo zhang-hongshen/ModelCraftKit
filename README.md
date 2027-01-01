@@ -1,10 +1,10 @@
-# ModelCraftKit
+# CedarKit
 
-Core Swift library powering [ModelCraft](https://github.com/zhang-hongshen/ModelCraft) and [modelcraft-cli](https://github.com/zhang-hongshen/modelcraft-cli).
+Core Swift library powering [Cedar](https://github.com/zhang-hongshen/ModelCraft) and [cedar-cli](https://github.com/zhang-hongshen/modelcraft-cli).
 
 ## Overview
 
-ModelCraftKit provides the headless runtime behind ModelCraft:
+CedarKit provides the headless runtime behind Cedar:
 
 - **Language and multimodal inference**: local text, vision-language, speech-to-text, image, audio, and video generation runtimes with prompt-cache reuse and idle LoRA evolution.
 - **Agent execution**: multi-step `AgentExecutor` and `ThreadService` loop with streaming `ExecutionEvent` callbacks, context compaction, scoped `MemoryNote` persistence, and `Ticket` task tracking.
@@ -16,6 +16,8 @@ ModelCraftKit provides the headless runtime behind ModelCraft:
 
 - macOS 15 or later on Apple silicon
 - Swift 6.0 toolchain
+
+The Swift module remains `ModelCraftKit` for existing clients and stored models. The local package also exposes the `CedarKit` library product.
 
 ## Installation
 
