@@ -35,15 +35,25 @@ enum TaskTool {
                         "\($0.id) [\($0.status.rawValue)] \($0.title)"
                     }.joined(separator: "\n"))
                 }
+                func attachRequest(to ticket: Ticket) {
+                    let history = thread.conversation
+                    // Preserve the request that caused the handoff and any updates
+                    // received while the task call was in flight.
+                    let call = history.lastIndex { $0.role == .tool } ?? history.endIndex
+                    if let request = history[..<call].last(where: { $0.role == .user }) {
+                        ticket.append(request)
+                    }
+                    for update in history[call...] where update.role == .user {
+                        ticket.append(update)
+                    }
+                }
                 if input.action == "start" {
                     guard let goal = input.goal, !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw TaskToolError.invalidRequest("start requires a nonempty goal.")
                     }
                     let ticket = Ticket(goal: goal, thread: thread)
                     context.insert(ticket)
-                    if let message = thread.conversation.last(where: { $0.role == .user }) {
-                        ticket.append(message)
-                    }
+                    attachRequest(to: ticket)
                     thread.activeTicket = ticket
                     try context.save()
                     return TaskToolOutput(content: "Started task \(ticket.id): \(goal)")
@@ -60,9 +70,7 @@ enum TaskTool {
                         guard !ticket.isExecuting else {
                             throw TaskToolError.invalidRequest("This task is already running.")
                         }
-                        if let message = thread.conversation.last(where: { $0.role == .user }) {
-                            ticket.append(message)
-                        }
+                        attachRequest(to: ticket)
                         thread.activeTicket = ticket
                         try context.save()
                     }

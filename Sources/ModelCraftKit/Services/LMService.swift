@@ -444,7 +444,17 @@ extension LMService {
         to messages: inout [MLXLMCommon.Chat.Message]
     ) {
         guard role == .tool, let toolCall else {
-            messages.append(makeChatMessage(role: role, content: content, files: files))
+            let message = makeChatMessage(role: role, content: content, files: files)
+            // Steering before the first token can leave consecutive user messages.
+            // Keep the original events separate in storage, but satisfy alternating templates.
+            if role == .user, messages.last?.role == .user {
+                let index = messages.count - 1
+                messages[index].content += "\n\n" + message.content
+                messages[index].images.append(contentsOf: message.images)
+                messages[index].videos.append(contentsOf: message.videos)
+            } else {
+                messages.append(message)
+            }
             return
         }
         if let last = messages.last, last.role == .assistant, last.tool == nil {

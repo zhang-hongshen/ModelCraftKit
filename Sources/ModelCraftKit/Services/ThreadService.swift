@@ -118,6 +118,7 @@ public final class ThreadService {
         currentRequestID = nil
     }
 
+    /// Explicitly defer a draft. Ordinary sends steer the running request instead.
     public func enqueue(_ message: Message) {
         queuedMessages.append(message)
     }
@@ -181,42 +182,60 @@ public final class ThreadService {
         return thread
     }
 
+    /// A follow-up joins the live request immediately. Only the original sender
+    /// waits for the request to finish and owns its cancellation and metadata.
     public func sendMessage(
         model: LocalModel,
         thread: Thread,
         message: Message,
     ) async throws {
+        if currentTask?.isCancelled == true {
+            await cancelCurrentGeneration()
+        }
         metadataTask?.cancel()
         metadataTask = nil
+        let queued = queuedMessages.contains { $0.id == message.id }
+        if isRunning && queued {
+            sendQueuedMessageImmediately(message)
+            return
+        }
+        if !isRunning, thread.activeTicket?.isExecuting == true {
+            throw TaskExecutionError.alreadyRunning
+        }
+
+        let context = ModelContainer.shared.mainContext
+        let input = queued
+            ? Message(role: .user, content: message.content, files: message.files)
+            : message
+        let isDraft = input.thread == nil
+        if isDraft {
+            input.parentID = thread.leafMessage?.id
+            input.thread = thread
+        }
+        context.insert(input)
+        // Link before yielding so rapid submits have the same order in both histories.
+        // A new Ticket seeds itself from the entire retained conversation.
+        thread.activeTicket?.append(input)
+        do {
+            try context.save()
+        } catch {
+            if isDraft { thread.deleteMessages([input]) }
+            throw error
+        }
+        if queued { removeQueuedMessage(message) }
         if isRunning {
-            if queuedMessages.contains(where: { $0.id == message.id }) {
-                sendQueuedMessageImmediately(message)
-            } else {
-                enqueue(message)
+            executor.wasSteered = true
+            // Already dispatched operations must return their actual result. A pending
+            // question or approval can be withdrawn without granting permission.
+            if !executor.isExecutingTool && !isCompacting {
+                executionTask?.cancel()
             }
+            interactionCoordinator.cancel()
             return
         }
 
         let requestID = UUID()
         currentRequestID = requestID
-
-        let context = ModelContainer.shared.mainContext
-        let queued = queuedMessages.contains { $0.id == message.id }
-        let input = queued
-            ? Message(role: .user, content: message.content, files: message.files)
-            : message
-        if input.thread == nil {
-            input.parentID = thread.leafMessage?.id
-            input.thread = thread
-        }
-        context.insert(input)
-        do {
-            try context.save()
-        } catch {
-            if queued { thread.deleteMessages([input]) }
-            throw error
-        }
-        removeQueuedMessage(message)
         let generationTask = Task {
             try await runTickets(model: model, thread: thread, message: input)
         }
@@ -300,9 +319,10 @@ public final class ThreadService {
     }
 
     private func runTickets(model: LocalModel, thread: Thread, message: Message) async throws {
-        // End queue admission in the same main-actor turn as Ticket settlement.
+        // End follow-up admission in the same main-actor turn as Ticket settlement.
         defer {
             executionTask = nil
+            executor.wasSteered = false
             immediateMessageID = nil
             currentTask = nil
         }
@@ -317,7 +337,6 @@ public final class ThreadService {
         while let ticket = thread.activeTicket {
             try Task.checkCancellation()
             guard !ticket.isExecuting else { throw TaskExecutionError.alreadyRunning }
-            ticket.append(message)
             ticket.isExecuting = true
             ticket.executionThread = thread
             ticket.modelID = model.id
@@ -329,6 +348,7 @@ public final class ThreadService {
             do {
                 try context.save()
                 while true {
+                    executor.wasSteered = false
                     let execution = Task {
                         try await self.executor.run(
                             model: model, thread: thread, ticket: ticket,
@@ -346,6 +366,7 @@ public final class ThreadService {
                                         tools: ToolDefinition.allToolSchema(for: thread))
                                 }
                                 let input = try await prepare()
+                                try Task.checkCancellation()
                                 guard input.tokenCount >= Int(Self.compressionTrigger * Double(model.contextWindow))
                                 else { return input }
                                 self.isCompacting = true
@@ -356,6 +377,7 @@ public final class ThreadService {
                                 }
                                 if try await AgentMemory.compact(model: model, thread: thread, ticket: ticket) {
                                     try Task.checkCancellation()
+                                    if self.executor.wasSteered { return input }
                                     return try await prepare()
                                 }
                                 return input
@@ -370,18 +392,19 @@ public final class ThreadService {
                             execution.cancel()
                         }
                     } catch {
-                        executionTask = nil
                         try Task.checkCancellation()
-                        guard execution.isCancelled, immediateMessageID != nil else { throw error }
+                        guard execution.isCancelled, executor.wasSteered || immediateMessageID != nil else { throw error }
                         thread.settleInterruptedMessages()
-                        try insertQueuedMessages(thread: thread, ticket: ticket)
-                        if thread.activeTicket?.id != ticket.id { break }
-                        continue
                     }
                     executionTask = nil
                     try Task.checkCancellation()
                     // Cover input arriving as the executor returns from its final boundary.
-                    if !queuedMessages.isEmpty {
+                    if executor.wasSteered, immediateMessageID == nil {
+                        guard thread.activeTicket?.id == ticket.id else { break }
+                        ticket.update(.working, progress: ticket.progress)
+                        continue
+                    }
+                    if immediateMessageID != nil || !queuedMessages.isEmpty {
                         try insertQueuedMessages(thread: thread, ticket: ticket)
                         if thread.activeTicket?.id == ticket.id { continue }
                     }

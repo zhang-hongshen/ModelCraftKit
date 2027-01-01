@@ -26,6 +26,9 @@ public final class AgentExecutor {
     @MainActor
     public var onEvent: (@MainActor (ExecutionEvent) -> Void)?
 
+    @MainActor var wasSteered = false
+    @MainActor private(set) var isExecutingTool = false
+
     public init(interactionCoordinator: UserInteractionCoordinator, isUnattended: Bool = false) {
         self.interactionCoordinator = interactionCoordinator
         self.isUnattended = isUnattended
@@ -92,6 +95,7 @@ public final class AgentExecutor {
             try Task.checkCancellation()
             let input = try await prepareInput()
             try Task.checkCancellation()
+            guard !wasSteered else { return }
             let assistantMessage = Message(role: .assistant, thread: thread, status: .new)
             ticket.append(assistantMessage)
             ModelContainer.shared.mainContext.persist(assistantMessage)
@@ -131,6 +135,7 @@ public final class AgentExecutor {
                 let hadToolCalls = !pendingCalls.isEmpty
                 while !pendingCalls.isEmpty {
                     try Task.checkCancellation()
+                    guard !wasSteered else { return }
                     let (toolCall, rejection) = pendingCalls.removeFirst()
                     let toolMessage = Message(
                         role: .tool, thread: thread, toolCall: toolCall, status: .generating)
@@ -153,6 +158,8 @@ public final class AgentExecutor {
                         let text = Self.rejectionMessage(rejection)
                         result = (.error(text), .tool(text))
                     } else {
+                        isExecutingTool = true
+                        defer { isExecutingTool = false }
                         result = try await ToolExecutionProgressReporter.$imageGeneration.withValue({
                             toolMessage.content = $0.storedValue
                             self.onEvent?(.toolProgress(
@@ -177,6 +184,7 @@ public final class AgentExecutor {
                     onEvent?(.toolFinished(toolCall, result.0))
                 }
                 try Task.checkCancellation()
+                guard !wasSteered else { return }
                 if hasQueuedMessages() {
                     try insertQueuedMessages()
                     if thread.activeTicket?.id != ticket.id { return }
@@ -189,7 +197,10 @@ public final class AgentExecutor {
                 // Preserve completed results and distinguish interrupted work from calls
                 // that never started, including calls emitted before a cancelled stream.
                 thread.settleInterruptedMessages()
-                recordUnexecutedCalls(pendingCalls.map { $0.0 }, thread: thread, ticket: ticket)
+                // Undispatched calls from an obsolete plan never enter the new user turn.
+                if !wasSteered {
+                    recordUnexecutedCalls(pendingCalls.map { $0.0 }, thread: thread, ticket: ticket)
+                }
                 try ModelContainer.shared.mainContext.save()
                 throw error
             }
@@ -216,6 +227,8 @@ public final class AgentExecutor {
         model: LocalModel,
         toolMessage: Message
     ) async throws -> (CallToolResult, MLXLMCommon.Chat.Message) {
+        try Task.checkCancellation()
+        guard !wasSteered else { return Self.supersededCall }
         let permissionMode = permissionModeOverride
             ?? UserDefaults.modelCraft.string(forKey: UserDefaults.toolPermissionMode)
                 .flatMap(ToolPermissionMode.init(rawValue:))
@@ -342,7 +355,14 @@ public final class AgentExecutor {
             } else {
                 request.allowsAlways = permissionMode == .auto && !toolCall.requiresFreshApproval
             }
-            let decision = try await interactionCoordinator.requestApproval(request)
+            let decision: ToolApprovalDecision
+            do {
+                decision = try await interactionCoordinator.requestApproval(request)
+            } catch is CancellationError where wasSteered && !Task.isCancelled {
+                return Self.supersededCall
+            }
+            try Task.checkCancellation()
+            guard !wasSteered else { return Self.supersededCall }
             switch decision {
             case .deny:
                 let message = "The user did not allow this action."
@@ -526,13 +546,26 @@ public final class AgentExecutor {
         return function?["name"] as? String
     }
 
+    private static var supersededCall: (CallToolResult, MLXLMCommon.Chat.Message) {
+        let text = "The user updated the request. This call was skipped without submitting answers or granting permission."
+        return (.error(text), .tool(text))
+    }
+
     @MainActor
     private func executeUserInput(
         _ toolCall: ToolCall,
         thread: Thread
     ) async throws -> (CallToolResult, MLXLMCommon.Chat.Message) {
         let request = try await toolCall.execute(with: UserInputTool.requestUserInput)
-        let output = try await interactionCoordinator.requestUserInput(request)
+        guard !wasSteered else { return Self.supersededCall }
+        let output: RequestUserInputOutput
+        do {
+            output = try await interactionCoordinator.requestUserInput(request)
+        } catch is CancellationError where wasSteered && !Task.isCancelled {
+            return Self.supersededCall
+        }
+        try Task.checkCancellation()
+        guard !wasSteered else { return Self.supersededCall }
         thread.toolAuthorization?.authorize(request: request, output: output)
         let data = try JSONEncoder().encode(output)
         let content = String(decoding: data, as: UTF8.self)
