@@ -3,9 +3,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "ModelCraftKit",
+    name: "CedarKit",
     platforms: [.macOS(.v15)],
-    products: [.library(name: "ModelCraftKit", targets: ["ModelCraftKit"])],
+    products: [
+        .library(name: "CedarKit", targets: ["ModelCraftKit"]),
+        .library(name: "ModelCraftKit", targets: ["ModelCraftKit"]),
+    ],
     dependencies: [
         .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.32.3"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "3.32.3"),
@@ -52,6 +55,7 @@ let package = Package(
                 .product(name: "TreeSitterTSX", package: "TreeSitterLanguages"),
                 .product(name: "TreeSitterTypeScript", package: "TreeSitterLanguages"),
             ],
+            path: "Sources/CedarKit",
             resources: [.copy("Resources/Prompts"), .copy("Resources/Skills")],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
