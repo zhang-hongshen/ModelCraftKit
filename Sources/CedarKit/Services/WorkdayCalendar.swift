@@ -98,10 +98,10 @@ public final class HolidayStore {
     public static let shared = HolidayStore()
 
     /// The ISO region code whose public holidays count, or an empty string for none.
-    public var region = UserDefaults.modelCraft.string(forKey: UserDefaults.holidayRegion)
+    public var region = UserDefaults.cedar.string(forKey: UserDefaults.holidayRegion)
         ?? UserDefaultSettings.holidayRegion {
         didSet {
-            UserDefaults.modelCraft.set(region, forKey: UserDefaults.holidayRegion)
+            UserDefaults.cedar.set(region, forKey: UserDefaults.holidayRegion)
             holidays = [:]
             loadedYears = []
             unavailableYears = []

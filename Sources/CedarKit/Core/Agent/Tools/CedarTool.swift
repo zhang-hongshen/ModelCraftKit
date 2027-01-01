@@ -1,5 +1,5 @@
 //
-//  ModelCraftTool.swift
+//  CedarTool.swift
 //  Cedar
 //
 //  Created by Hongshen on 25/10/26.
@@ -11,7 +11,7 @@ import SwiftData
 import MLXLMCommon
 
 /// Tools for Cedar projects and conversation management.
-public enum ModelCraftTool {
+public enum CedarTool {
 
     static func updateMemory(threadID: UUID, projectID: PersistentIdentifier? = nil) -> Tool<MemoryNoteInput, TaskToolOutput> {
         let purpose = projectID == nil
@@ -47,14 +47,14 @@ public enum ModelCraftTool {
                 let project: Project?
                 if let projectID {
                     guard let current = thread.project, current.persistentModelID == projectID else {
-                        throw ModelCraftToolError.invalidMemory("This chat no longer belongs to the selected project.")
+                        throw CedarToolError.invalidMemory("This chat no longer belongs to the selected project.")
                     }
                     project = current
                 } else {
                     project = nil
                 }
                 if input.old_text != nil, input.action != .correct && input.action != .revise {
-                    throw ModelCraftToolError.invalidMemory("Partial text edits require correct or revise.")
+                    throw CedarToolError.invalidMemory("Partial text edits require correct or revise.")
                 }
                 let notes = try context.fetch(MemoryNote.fetch(projectID: project?.id))
                 if input.action == .list {
@@ -71,28 +71,28 @@ public enum ModelCraftTool {
                 let note: MemoryNote
                 if input.action == .remember {
                     guard input.note_id == nil else {
-                        throw ModelCraftToolError.invalidMemory("Use correct to update an existing note.")
+                        throw CedarToolError.invalidMemory("Use correct to update an existing note.")
                     }
                     note = MemoryNote(text: "", project: project)
                 } else {
                     guard let id = input.note_id, let existing = notes.first(where: { $0.id == id }) else {
-                        throw ModelCraftToolError.invalidMemory("Note unavailable in this scope. Use list for current IDs.")
+                        throw CedarToolError.invalidMemory("Note unavailable in this scope. Use list for current IDs.")
                     }
                     note = existing
                 }
                 if input.action == .revise || input.action == .consolidate {
                     guard input.revision == note.revision else {
-                        throw ModelCraftToolError.invalidMemory("Target revision changed or missing. List and reassess.")
+                        throw CedarToolError.invalidMemory("Target revision changed or missing. List and reassess.")
                     }
                 }
                 if input.action == .consolidate {
                     guard let other = notes.first(where: { $0.id == input.redundant_note_id }),
                           other.id != note.id, input.redundant_revision == other.revision else {
-                        throw ModelCraftToolError.invalidMemory("Provide two distinct current notes and their listed revisions.")
+                        throw CedarToolError.invalidMemory("Provide two distinct current notes and their listed revisions.")
                     }
                     guard other.exampleMessageID == nil || (other.exampleMessageID == note.exampleMessageID &&
                           other.exampleThreadID == note.exampleThreadID) else {
-                        throw ModelCraftToolError.invalidMemory("Consolidation would discard a distinct example. Keep both notes.")
+                        throw CedarToolError.invalidMemory("Consolidation would discard a distinct example. Keep both notes.")
                     }
                     let removedID = other.id
                     context.delete(other)
@@ -108,23 +108,23 @@ public enum ModelCraftTool {
 
                 let text = try input.updatedText(current: note.text)
                 guard !text.isEmpty, text.count <= 500 else {
-                    throw ModelCraftToolError.invalidMemory("Provide one short convention or cue. Reference long examples by ID.")
+                    throw CedarToolError.invalidMemory("Provide one short convention or cue. Reference long examples by ID.")
                 }
                 let sourceThread: Thread
                 if input.action == .revise {
                     guard let evidenceThreadID = input.source_thread_id, input.source_message_id != nil else {
-                        throw ModelCraftToolError.invalidMemory("A revision needs the exact user decision's thread and message IDs.")
+                        throw CedarToolError.invalidMemory("A revision needs the exact user decision's thread and message IDs.")
                     }
                     sourceThread = try Self.thread(id: evidenceThreadID.uuidString, context: context)
                     guard project == nil || sourceThread.project?.id == project?.id else {
-                        throw ModelCraftToolError.invalidMemory("The evidence is outside this project.")
+                        throw CedarToolError.invalidMemory("The evidence is outside this project.")
                     }
                 } else {
                     sourceThread = thread
                 }
                 guard let source = sourceThread.conversation.last(where: {
                     $0.role == .user && (input.source_message_id == nil || $0.id == input.source_message_id)
-                }) else { throw ModelCraftToolError.invalidMessage }
+                }) else { throw CedarToolError.invalidMessage }
 
                 switch (input.example_thread_id, input.example_message_id) {
                 case (nil, nil):
@@ -136,11 +136,11 @@ public enum ModelCraftTool {
                     let example = try Self.thread(id: target.uuidString, context: context)
                     guard input.remove_example != true, project == nil || example.project?.id == project?.id,
                           example.conversation.contains(where: { $0.id == message && $0.role == .assistant && $0.status == .generated })
-                    else { throw ModelCraftToolError.invalidMemory("Provide an available assistant example in the selected scope.") }
+                    else { throw CedarToolError.invalidMemory("Provide an available assistant example in the selected scope.") }
                     note.exampleThreadID = target
                     note.exampleMessageID = message
                 default:
-                    throw ModelCraftToolError.invalidMemory("Supply both example IDs.")
+                    throw CedarToolError.invalidMemory("Supply both example IDs.")
                 }
                 if input.action == .remember {
                     if let saved = notes.first(where: {
@@ -171,7 +171,7 @@ public enum ModelCraftTool {
         ) { input in
             try await MainActor.run {
                 guard let project = ModelContainer.shared.mainContext.model(for: projectID) as? Project else {
-                    throw ModelCraftToolError.projectNotFound("current project")
+                    throw CedarToolError.projectNotFound("current project")
                 }
                 let query = input.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 var matches: [(thread: Thread, offset: Int, message: Message, start: String.Index)] = []
@@ -244,7 +244,7 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            let project = try input.projectID.map(ModelCraftTool.project(id:))
+            let project = try input.projectID.map(CedarTool.project(id:))
             let threads = try ModelContainer.shared.mainContext.fetch(
                 FetchDescriptor<Thread>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))
                 .filter { thread in
@@ -269,8 +269,8 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            guard let currentThreadID else { throw ModelCraftToolError.threadNotFound("current chat") }
-            let thread = try ModelCraftTool.thread(id: currentThreadID.uuidString)
+            guard let currentThreadID else { throw CedarToolError.threadNotFound("current chat") }
+            let thread = try CedarTool.thread(id: currentThreadID.uuidString)
             return try readMessages(in: thread, offset: input.offset, limit: input.limit)
         }
     }
@@ -287,7 +287,7 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            let thread = try ModelCraftTool.thread(id: input.thread_id)
+            let thread = try CedarTool.thread(id: input.thread_id)
             return try readMessages(in: thread, messageID: input.message_id, offset: input.offset ?? 0,
                                     limit: input.limit, characterOffset: input.character_offset)
         }
@@ -302,7 +302,7 @@ public enum ModelCraftTool {
         let nextOffset: Int?
         if let id = messageID {
             guard let uuid = UUID(uuidString: id), let index = history.firstIndex(where: { $0.id == uuid }) else {
-                throw ModelCraftToolError.messageNotFound(id)
+                throw CedarToolError.messageNotFound(id)
             }
             page = history[index...index]
             nextOffset = nil
@@ -345,7 +345,7 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            let thread = try ModelCraftTool.thread(id: input.thread_id)
+            let thread = try CedarTool.thread(id: input.thread_id)
             try thread.rename(to: title(input.title))
             return ThreadOutput(thread)
         }
@@ -357,7 +357,7 @@ public enum ModelCraftTool {
         parameters: [.required("thread_id", type: .string, description: "Exact chat identifier verified with read_thread. Deletion cannot be undone.")]
     ) { input in
         try await MainActor.run {
-            let thread = try ModelCraftTool.thread(id: input.thread_id)
+            let thread = try CedarTool.thread(id: input.thread_id)
             try requireIdle(thread)
             try thread.deleteFromApp()
             return ThreadDeletionOutput(thread_id: input.thread_id, deleted_messages: nil)
@@ -373,11 +373,11 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            let thread = try ModelCraftTool.thread(id: input.thread_id)
+            let thread = try CedarTool.thread(id: input.thread_id)
             try requireIdle(thread)
             let history = thread.conversation
             guard let index = history.firstIndex(where: { $0.id.uuidString == input.message_id && $0.role == .user }) else {
-                throw ModelCraftToolError.invalidMessage
+                throw CedarToolError.invalidMessage
             }
             let removed = Array(history[index...])
             thread.deleteMessages(removed)
@@ -392,7 +392,7 @@ public enum ModelCraftTool {
         guard let uuid = UUID(uuidString: id),
               let thread = try (context ?? ModelContainer.shared.mainContext).fetch(FetchDescriptor<Thread>(
                 predicate: #Predicate<Thread> { $0.id == uuid })).first else {
-            throw ModelCraftToolError.threadNotFound(id)
+            throw CedarToolError.threadNotFound(id)
         }
         return thread
     }
@@ -402,7 +402,7 @@ public enum ModelCraftTool {
         let affectedTickets = thread.tickets + thread.messages.flatMap(\.tickets)
         guard !thread.isGenerating, thread.activeTicket?.isExecuting != true,
               !affectedTickets.contains(where: { $0.isExecuting }) else {
-            throw ModelCraftToolError.threadExecuting
+            throw CedarToolError.threadExecuting
         }
     }
 
@@ -439,7 +439,7 @@ public enum ModelCraftTool {
         ]
     ) { input in
         try await MainActor.run {
-            let project = try ModelCraftTool.project(id: input.projectID)
+            let project = try CedarTool.project(id: input.projectID)
             project.title = try title(input.title)
             try ModelContainer.shared.mainContext.save()
             return output(project)
@@ -467,17 +467,17 @@ struct MemoryNoteInput: Codable {
             guard !old_text.isEmpty, let text,
                   let range = current.range(of: old_text, options: .literal),
                   range == current.range(of: old_text, options: [.literal, .backwards]) else {
-                throw ModelCraftToolError.invalidMemory("List the note and provide one unique exact passage and its replacement.")
+                throw CedarToolError.invalidMemory("List the note and provide one unique exact passage and its replacement.")
             }
             let result = current.replacingCharacters(in: range, with: text)
             guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw ModelCraftToolError.invalidMemory("Use forget to remove an entire note.")
+                throw CedarToolError.invalidMemory("Use forget to remove an entire note.")
             }
             return result
         }
         if let text { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard action != .remember, example_message_id != nil || remove_example == true else {
-            throw ModelCraftToolError.invalidMemory("Provide note text or an example change.")
+            throw CedarToolError.invalidMemory("Provide note text or an example change.")
         }
         return current
     }
@@ -485,7 +485,7 @@ struct MemoryNoteInput: Codable {
 
 // MARK: - Helpers
 
-extension ModelCraftTool {
+extension CedarTool {
 
     @MainActor
     public static func project(id: String) throws -> Project {
@@ -493,14 +493,14 @@ extension ModelCraftTool {
               let project = try ModelContainer.shared.mainContext.fetch(FetchDescriptor<Project>(
                 predicate: #Predicate<Project> { $0.id == uuid })).first
         else {
-            throw ModelCraftToolError.projectNotFound(id)
+            throw CedarToolError.projectNotFound(id)
         }
         return project
     }
 
     private static func title(_ value: String) throws -> String {
         let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw ModelCraftToolError.emptyTitle }
+        guard !title.isEmpty else { throw CedarToolError.emptyTitle }
         return title
     }
 
@@ -516,7 +516,7 @@ extension ModelCraftTool {
     }
 }
 
-enum ModelCraftToolError: LocalizedError {
+enum CedarToolError: LocalizedError {
     case invalidMemory(String)
     case projectNotFound(String)
     case threadNotFound(String)

@@ -881,11 +881,11 @@ extension ToolCall {
         case ToolNames.searchMail, ToolNames.readMail, ToolNames.createMailDraft:
             return [(.useApp, "Mail")]
         case ToolNames.listThreads, ToolNames.readCurrentThread, ToolNames.readThread, ToolNames.listProjects:
-            return [(.checkModelCraft, id)]
+            return [(.checkCedar, id)]
         case ToolNames.createThread, ToolNames.updateThread,
              ToolNames.deleteThread, ToolNames.deleteThreadMessages,
              ToolNames.createProject, ToolNames.updateProject:
-            return [(.changeModelCraft, id)]
+            return [(.changeCedar, id)]
         default:
             guard let server = MCPTool.server(forToolName: name) else { return [] }
             return [(.useApp, server.id)]

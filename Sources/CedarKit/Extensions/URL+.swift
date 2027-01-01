@@ -17,7 +17,7 @@ extension URL {
 
     /// Product data shared across Cedar clients (connectors, adapters, holiday caches).
     public static let appSupportDirectory = URL.applicationSupportDirectory.appending(
-        path: "com.zhanghongshen.ModelCraft",
+        path: UserDefaults.cedarDomain,
         directoryHint: .isDirectory)
 
     private static let configuredStorageDirectory = Mutex<URL?>(nil)
@@ -32,17 +32,6 @@ extension URL {
         configuredStorageDirectory.withLock { $0 = directory.standardizedFileURL }
     }
 
-    /// Moves the `Application Support/ModelCraft` folder used before the app's folder was
-    /// named after its bundle ID.
-    public static func moveLegacyAppSupportDirectory() {
-        let fileManager = FileManager.default
-        let legacy = URL.applicationSupportDirectory.appending(path: "ModelCraft", directoryHint: .isDirectory)
-        guard fileManager.fileExists(at: legacy), !fileManager.fileExists(at: appSupportDirectory) else {
-            return
-        }
-        try? fileManager.moveDirectory(at: legacy, to: appSupportDirectory)
-    }
-    
     public func readContent() async throws -> String {
         guard isFileURL, let type = UTType(filenameExtension: pathExtension) else { return "" }
         if type.conforms(to: .pdf) {

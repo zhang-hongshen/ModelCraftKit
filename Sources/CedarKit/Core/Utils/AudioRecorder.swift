@@ -16,7 +16,7 @@ final class AudioRecorder: @unchecked Sendable {
     static let sampleRate: Double = 16000
 
     private let engine = AVAudioEngine()
-    private let engineQueue = DispatchQueue(label: "com.zhanghongshen.ModelCraftKit.AudioRecorder")
+    private let engineQueue = DispatchQueue(label: "com.zhanghongshen.CedarKit.AudioRecorder")
     private let lock = NSLock()
     private var samples: [Float] = []
     private var rms: Float = 0

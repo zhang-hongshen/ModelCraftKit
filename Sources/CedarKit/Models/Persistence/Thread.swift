@@ -452,7 +452,7 @@ public enum ToolCallActivity: Hashable, Sendable {
     case createImage, createVideo, createAudio
     case loadSkill, askQuestion
     case checkSchedule, changeSchedule
-    case checkModelCraft, changeModelCraft
+    case checkCedar, changeCedar
 
     public func description(isPlural: Bool) -> String {
         let resource: LocalizedStringResource = switch (self, isPlural) {
@@ -490,8 +490,8 @@ public enum ToolCallActivity: Hashable, Sendable {
         case (.checkSchedule, _): "Checked scheduled tasks"
         case (.changeSchedule, false): "Changed a scheduled task"
         case (.changeSchedule, true): "Changed scheduled tasks"
-        case (.checkModelCraft, _): "Checked Cedar"
-        case (.changeModelCraft, _): "Changed Cedar"
+        case (.checkCedar, _): "Checked Cedar"
+        case (.changeCedar, _): "Changed Cedar"
         }
         return String(localized: resource)
     }

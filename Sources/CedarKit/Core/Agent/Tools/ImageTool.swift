@@ -14,7 +14,7 @@ enum ImageTool {
     
     static let modelID = "sdxl-turbo"
     static var isAvailable: Bool {
-        UserDefaults.modelCraft.string(forKey: UserDefaults.imageGenerationModelID) != ""
+        UserDefaults.cedar.string(forKey: UserDefaults.imageGenerationModelID) != ""
     }
 
     static var allTools: [any ToolProtocol] {

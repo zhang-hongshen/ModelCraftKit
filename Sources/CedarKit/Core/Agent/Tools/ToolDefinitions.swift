@@ -209,7 +209,7 @@ public enum ToolDefinition {
             VideoTool.allTools,
             AudioTool.allTools,
             SearchTool.allTools,
-            ModelCraftTool.allTools,
+            CedarTool.allTools,
         ].flatMap { $0 }.map(\.schema)
             + hostTools.withLock { tools in tools.sorted { $0.key < $1.key }.compactMap { $0.value.schema() } }
     }
@@ -224,15 +224,15 @@ public enum ToolDefinition {
         var tools = coreTools.map(\.schema)
         if let thread {
             tools.append(TaskTool.task(threadID: thread.id).schema)
-            tools.append(ModelCraftTool.updateMemory(threadID: thread.id).schema)
+            tools.append(CedarTool.updateMemory(threadID: thread.id).schema)
         }
         if let thread, let projectID = thread.project?.persistentModelID {
-            tools.append(ModelCraftTool.updateMemory(threadID: thread.id, projectID: projectID).schema)
-            tools.append(ModelCraftTool.searchProjectHistory(projectID: projectID, excluding: thread.id).schema)
+            tools.append(CedarTool.updateMemory(threadID: thread.id, projectID: projectID).schema)
+            tools.append(CedarTool.searchProjectHistory(projectID: projectID, excluding: thread.id).schema)
             tools.append(SearchTool.searchProject(projectID: projectID).schema)
         }
         tools += MCPTool.allSchemas()
-        if UserDefaults.modelCraft.value(
+        if UserDefaults.cedar.value(
             forKey: UserDefaults.loadToolsWhenNeeded,
             default: UserDefaultSettings.loadToolsWhenNeeded) {
             tools.append(searchTools.schema)

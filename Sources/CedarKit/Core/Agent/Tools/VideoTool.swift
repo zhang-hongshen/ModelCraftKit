@@ -19,7 +19,7 @@ enum VideoTool {
     private static let evaluator = LTXVideoEvaluator()
     private static let h3Evaluator = H3Evaluator()
     static var selectedModelID: String {
-        UserDefaults.modelCraft.string(forKey: UserDefaults.videoGenerationModelID) ?? "ltx-video"
+        UserDefaults.cedar.string(forKey: UserDefaults.videoGenerationModelID) ?? "ltx-video"
     }
     static let h3ModelID = "minimax-h3"
 

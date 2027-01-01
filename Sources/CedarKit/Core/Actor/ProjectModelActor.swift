@@ -18,7 +18,7 @@ actor ProjectModelActor {
             guard let uuid = UUID(uuidString: id),
                   let project = try modelContext.fetch(FetchDescriptor<Project>(
                     predicate: #Predicate { $0.id == uuid })).first else {
-                throw ModelCraftToolError.projectNotFound(id)
+                throw CedarToolError.projectNotFound(id)
             }
             projects = [project]
         } else {

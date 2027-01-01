@@ -8,13 +8,23 @@
 import Foundation
 
 extension UserDefaults {
+    static let cedarDomain = "com.zhanghongshen.Cedar"
+    static let legacyDomain = "com.zhanghongshen.ModelCraft"
+
     // UserDefaults is documented as thread-safe by Foundation.
-    public nonisolated(unsafe) static let modelCraft: UserDefaults = {
-        let domain = "com.zhanghongshen.ModelCraft"
-        if Bundle.main.bundleIdentifier == domain {
-            return .standard
+    public nonisolated(unsafe) static let cedar: UserDefaults = {
+        let defaults = Bundle.main.bundleIdentifier == cedarDomain
+            ? UserDefaults.standard : UserDefaults(suiteName: cedarDomain)!
+        let migrationKey = "didImportLegacyPreferences"
+        if !defaults.bool(forKey: migrationKey),
+           let previous = defaults.persistentDomain(forName: legacyDomain) {
+            let current = defaults.persistentDomain(forName: cedarDomain) ?? [:]
+            for (key, value) in previous where current[key] == nil {
+                defaults.set(value, forKey: key)
+            }
+            defaults.set(true, forKey: migrationKey)
         }
-        return UserDefaults(suiteName: domain)!
+        return defaults
     }()
 
     // General

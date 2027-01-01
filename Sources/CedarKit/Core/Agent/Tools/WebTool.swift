@@ -27,7 +27,7 @@ public final class NetworkMonitor {
                 NetworkMonitor.shared.isConnected = isConnected
             }
         }
-        monitor.start(queue: DispatchQueue(label: "com.modelcraft.network-monitor"))
+        monitor.start(queue: DispatchQueue(label: "com.zhanghongshen.CedarKit.network-monitor"))
     }
 }
 

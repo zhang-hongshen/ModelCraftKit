@@ -33,13 +33,13 @@ enum ToolExecutor {
             switch toolCall.function.name {
             case ToolNames.searchProjectHistory:
                 guard let projectID else { throw ToolExecutorError.projectUnavailable }
-                reply(try await toolCall.execute(with: ModelCraftTool.searchProjectHistory(
+                reply(try await toolCall.execute(with: CedarTool.searchProjectHistory(
                     projectID: projectID, excluding: threadID)).toolResult)
             case ToolNames.updateProjectMemory:
                 guard let projectID else { throw ToolExecutorError.projectUnavailable }
-                reply(try await toolCall.execute(with: ModelCraftTool.updateMemory(threadID: threadID, projectID: projectID)).content)
+                reply(try await toolCall.execute(with: CedarTool.updateMemory(threadID: threadID, projectID: projectID)).content)
             case ToolNames.updateMemory:
-                reply(try await toolCall.execute(with: ModelCraftTool.updateMemory(threadID: threadID)).content)
+                reply(try await toolCall.execute(with: CedarTool.updateMemory(threadID: threadID)).content)
             case ToolNames.readFile:
                 // The model gets the file text as is: JSON escaping (`\/`, `\"`, `\n`) gets
                 // copied into `apply_patch` lines, which then no longer match the file.
@@ -156,28 +156,28 @@ enum ToolExecutor {
             case ToolNames.executeCommand:
                 reply(try await toolCall.execute(with: CommandTool.executeCommand).toolResult)
             case ToolNames.listThreads:
-                reply(try await toolCall.execute(with: ModelCraftTool.listThreads).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.listThreads).toolResult)
             case ToolNames.readCurrentThread:
-                let result = try await ModelCraftTool.$currentThreadID.withValue(threadID) {
-                    try await toolCall.execute(with: ModelCraftTool.readCurrentThread)
+                let result = try await CedarTool.$currentThreadID.withValue(threadID) {
+                    try await toolCall.execute(with: CedarTool.readCurrentThread)
                 }
                 reply(result.toolResult)
             case ToolNames.readThread:
-                reply(try await toolCall.execute(with: ModelCraftTool.readThread).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.readThread).toolResult)
             case ToolNames.createThread:
-                reply(try await toolCall.execute(with: ModelCraftTool.createThread).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.createThread).toolResult)
             case ToolNames.updateThread:
-                reply(try await toolCall.execute(with: ModelCraftTool.updateThread).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.updateThread).toolResult)
             case ToolNames.deleteThread:
-                reply(try await toolCall.execute(with: ModelCraftTool.deleteThread).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.deleteThread).toolResult)
             case ToolNames.deleteThreadMessages:
-                reply(try await toolCall.execute(with: ModelCraftTool.deleteThreadMessages).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.deleteThreadMessages).toolResult)
             case ToolNames.listProjects:
-                reply(try await toolCall.execute(with: ModelCraftTool.listProjects).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.listProjects).toolResult)
             case ToolNames.createProject:
-                reply(try await toolCall.execute(with: ModelCraftTool.createProject).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.createProject).toolResult)
             case ToolNames.updateProject:
-                reply(try await toolCall.execute(with: ModelCraftTool.updateProject).toolResult)
+                reply(try await toolCall.execute(with: CedarTool.updateProject).toolResult)
             default:
                 if let tool = ToolDefinition.hostTool(named: toolCall.function.name) {
                     let context = HostToolContext(

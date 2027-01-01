@@ -230,7 +230,7 @@ public final class AgentExecutor {
         try Task.checkCancellation()
         guard !wasSteered else { return Self.supersededCall }
         let permissionMode = permissionModeOverride
-            ?? UserDefaults.modelCraft.string(forKey: UserDefaults.toolPermissionMode)
+            ?? UserDefaults.cedar.string(forKey: UserDefaults.toolPermissionMode)
                 .flatMap(ToolPermissionMode.init(rawValue:))
             ?? UserDefaultSettings.toolPermissionMode
         if toolCall.function.name == ToolNames.task {

@@ -36,9 +36,11 @@ extension ModelContainer {
 #endif
     }
 
+    static let storeFileName = "Cedar.store"
+
     /// Default on-disk SwiftData store path inside `URL.storageDirectory`.
     public static var defaultStoreURL: URL {
-        URL.storageDirectory.appending(path: "ModelCraft.store")
+        URL.storageDirectory.appending(path: storeFileName)
     }
 
     /// Configures `shared` and session storage before first access. Call at process launch

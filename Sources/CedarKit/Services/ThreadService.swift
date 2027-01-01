@@ -27,7 +27,7 @@ public final class ThreadService {
     public let interactionCoordinator: UserInteractionCoordinator
     private let executor: AgentExecutor
 
-    /// Optional per-service permission mode override. When `nil`, falls back to `UserDefaults.modelCraft`.
+    /// Optional per-service permission mode override. When `nil`, falls back to `UserDefaults.cedar`.
     public var permissionModeOverride: ToolPermissionMode? {
         didSet { executor.permissionModeOverride = permissionModeOverride }
     }

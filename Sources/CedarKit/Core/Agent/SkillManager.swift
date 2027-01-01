@@ -44,7 +44,7 @@ public final class SkillManager: Sendable {
         }
 
         directories.append(UserDefaultSettings.skillDirectory)
-        directories.append(contentsOf: UserDefaults.modelCraft
+        directories.append(contentsOf: UserDefaults.cedar
             .stringArray(forKey: UserDefaults.customSkillDirectories)?
             .map { URL(fileURLWithPath: $0).standardizedFileURL } ?? [])
 

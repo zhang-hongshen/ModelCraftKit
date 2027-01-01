@@ -6,8 +6,7 @@ let package = Package(
     name: "CedarKit",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "CedarKit", targets: ["ModelCraftKit"]),
-        .library(name: "ModelCraftKit", targets: ["ModelCraftKit"]),
+        .library(name: "CedarKit", targets: ["CedarKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.32.3"),
@@ -23,7 +22,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "ModelCraftKit",
+            name: "CedarKit",
             dependencies: [
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXNN", package: "mlx-swift"),

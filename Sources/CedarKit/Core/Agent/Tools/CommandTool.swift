@@ -70,7 +70,7 @@ enum ProjectToolContext {
 
     @MainActor
     static func projectScope(id: String) throws -> ProjectScope {
-        let project = try ModelCraftTool.project(id: id)
+        let project = try CedarTool.project(id: id)
         guard let directory = project.workingDirectory else {
             throw CommandToolError.projectHasNoWorkingDirectory(project.title)
         }

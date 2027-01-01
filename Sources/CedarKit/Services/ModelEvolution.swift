@@ -66,8 +66,8 @@ public final class ModelEvolution {
     private init() {}
 
     public func setEnabled(_ enabled: Bool) {
-        if enabled, UserDefaults.modelCraft.object(forKey: UserDefaults.modelEvolutionStartedAt) == nil {
-            UserDefaults.modelCraft.set(Date.now, forKey: UserDefaults.modelEvolutionStartedAt)
+        if enabled, UserDefaults.cedar.object(forKey: UserDefaults.modelEvolutionStartedAt) == nil {
+            UserDefaults.cedar.set(Date.now, forKey: UserDefaults.modelEvolutionStartedAt)
         }
         UserSettings.shared.modelEvolutionEnabled = enabled
         lastCheck = .distantPast
@@ -245,7 +245,7 @@ public final class ModelEvolution {
         guard isEnabled, !modelTasksRunning, !MediaGenerationQueue.hasWork, !LMService.shared.hasForegroundWork,
               training == nil, Date.now.timeIntervalSince(lastCheck) >= 60,
               Self.resourcesAllowTraining(reserve: 0),
-              let since = UserDefaults.modelCraft.object(forKey: UserDefaults.modelEvolutionStartedAt) as? Date
+              let since = UserDefaults.cedar.object(forKey: UserDefaults.modelEvolutionStartedAt) as? Date
         else { return }
         lastCheck = .now
         do {

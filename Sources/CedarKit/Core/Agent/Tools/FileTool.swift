@@ -206,7 +206,7 @@ enum FileTool {
         if isCaseOnlyRename {
             let temporaryURL = sourceURL
                 .deletingLastPathComponent()
-                .appendingPathComponent(".modelcraft-move-\(UUID().uuidString)")
+                .appendingPathComponent(".cedar-move-\(UUID().uuidString)")
             try FileManager.default.moveItem(at: sourceURL, to: temporaryURL)
             do {
                 try FileManager.default.moveItem(at: temporaryURL, to: destinationURL)
